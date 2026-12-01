@@ -34,6 +34,7 @@ import { CATEGORY_THUMBNAILS, YACHT_HERO_IMAGE_PATH } from '../data/seedData';
 import { formatMoney, getAllCurrencyEquivalents, getItemPriceInCurrency } from '../utils/currency';
 import { getCategoryName, getItemName } from './LocalizedHelper';
 import { CoastalLogo } from './CoastalLogo';
+import { getAppTheme } from '../constants/themes';
 
 interface PosCartLine {
   item: MenuItem;
@@ -85,6 +86,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
   onSignOut,
 }) => {
   const t = TRANSLATIONS[lang];
+  const theme = useMemo(() => getAppTheme(settings.appTheme), [settings.appTheme]);
   const [selectedCat, setSelectedCat] = useState<string>('offers');
   const [categoriesOpen, setCategoriesOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -253,9 +255,14 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
   });
 
   return (
-    <div className="rounded-3xl overflow-hidden border-2 border-[#0B4F6C]/30 shadow-xl bg-gradient-to-b from-[#BDE8F7] via-[#DFF4FC] to-[#87D1EC]">
-      {/* Top Coastal Yacht Header Bar matching POS Reference */}
-      <div className="relative overflow-hidden border-b-2 border-[#D49B2A]/80 bg-[#05384C]">
+    <div
+      className={`rounded-3xl overflow-hidden border-2 shadow-xl ${theme.menuPageBgClass}`}
+      style={{ borderColor: `${theme.primaryHex}4D` }}
+    >
+      {/* Top Coastal Yacht Header Bar matching Active Theme */}
+      <div
+        className={`relative overflow-hidden border-b-2 ${theme.headerBgClass} ${theme.headerBorderClass}`}
+      >
         <img
           src={YACHT_HERO_IMAGE_PATH}
           alt={settings.cafeName}
@@ -264,8 +271,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
         <div
           className="absolute inset-0"
           style={{
-            background:
-              'linear-gradient(95deg, rgba(4,40,58,0.86) 0%, rgba(7,68,94,0.45) 55%, rgba(5,45,66,0.55) 100%)',
+            background: theme.heroOverlay,
           }}
         />
         <div className="relative px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -276,14 +282,17 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
               <div
                 className="font-pacifico text-xl sm:text-2xl font-normal tracking-wide leading-tight"
                 style={{
-                  background: 'linear-gradient(180deg, #FFF7D1 0%, #F2C357 55%, #B87B14 100%)',
+                  background: `linear-gradient(180deg, #FFFFFF 0%, ${theme.accentLightHex} 55%, ${theme.accentHex} 100%)`,
                   WebkitBackgroundClip: 'text',
                   WebkitTextFillColor: 'transparent',
                 }}
               >
                 FRESHLY
               </div>
-              <div className="text-[10px] font-bold tracking-[0.14em] text-[#FFE59B] uppercase">
+              <div
+                className="text-[10px] font-bold tracking-[0.14em] uppercase"
+                style={{ color: theme.accentLightHex }}
+              >
                 Premier Beveridge Co
               </div>
             </div>
@@ -300,8 +309,8 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                   onClick={() => onChangeLang(l.code)}
                   className={`min-h-[34px] px-2.5 rounded-full text-xs font-bold border flex items-center gap-1 transition-all cursor-pointer ${
                     active
-                      ? 'bg-gradient-to-b from-[#FCE588] to-[#D49B2A] text-[#05384C] border-[#FFF5C8] shadow'
-                      : 'bg-[#05384C]/80 text-white border-sky-200/40 hover:bg-[#084C66]'
+                      ? `${theme.pillActiveGradientClass} ${theme.pillActiveTextClass} border-white/80 shadow`
+                      : `${theme.pillIdleBgClass} text-white ${theme.pillIdleBorderClass}`
                   }`}
                 >
                   <span>{l.label}</span>
@@ -313,16 +322,16 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
 
           {/* Live Date/Time + Quick Settings & Exit */}
           <div className="flex items-center gap-2">
-            <div className="hidden sm:block px-3 py-1.5 rounded-xl bg-[#05384C]/85 border border-sky-200/40 text-white text-center leading-tight">
+            <div className={`hidden sm:block px-3 py-1.5 rounded-xl ${theme.headerBgClass} border border-white/30 text-white text-center leading-tight`}>
               <div className="text-[11px] font-semibold">{dateText}</div>
-              <div className="text-xs font-extrabold tabular-nums text-[#FCE588]">{timeText}</div>
+              <div className={`text-xs font-extrabold tabular-nums ${theme.accentTextClass}`}>{timeText}</div>
             </div>
             {allowedTabs?.settings !== false && (
               <button
                 type="button"
                 onClick={() => onNavigateTab('settings')}
                 title={t.tabSettings}
-                className="min-h-[38px] min-w-[38px] rounded-xl bg-[#05384C]/90 border border-sky-200/40 text-white flex items-center justify-center hover:bg-[#084C66] cursor-pointer"
+                className={`min-h-[38px] min-w-[38px] rounded-xl ${theme.pillIdleBgClass} border border-white/30 text-white flex items-center justify-center hover:brightness-110 cursor-pointer`}
               >
                 <Settings className="w-4 h-4" />
               </button>
@@ -331,7 +340,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
               type="button"
               onClick={onSignOut}
               title={t.signOut}
-              className="min-h-[38px] min-w-[38px] rounded-xl bg-[#05384C]/90 border border-sky-200/40 text-white flex items-center justify-center hover:bg-rose-700 cursor-pointer"
+              className={`min-h-[38px] min-w-[38px] rounded-xl ${theme.pillIdleBgClass} border border-white/30 text-white flex items-center justify-center hover:bg-rose-700 cursor-pointer`}
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -348,7 +357,8 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             <button
               type="button"
               onClick={() => setCategoriesOpen((prev) => !prev)}
-              className="min-h-[42px] px-3.5 rounded-xl bg-gradient-to-b from-[#08516B] to-[#042E3F] text-[#FCE588] border border-[#D49B2A]/80 text-xs sm:text-sm font-extrabold flex items-center gap-2 shadow-sm hover:brightness-110 transition-all cursor-pointer"
+              className={`min-h-[42px] px-3.5 rounded-xl ${theme.primaryBtnGradientClass} ${theme.accentTextClass} border text-xs sm:text-sm font-extrabold flex items-center gap-2 shadow-sm hover:brightness-110 transition-all cursor-pointer`}
+              style={{ borderColor: theme.accentHex }}
             >
               <LayoutGrid className="w-4 h-4 shrink-0" />
               <span>
@@ -371,11 +381,14 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="w-full min-h-[42px] ps-10 pe-3 rounded-xl bg-white border-2 border-sky-200 text-xs sm:text-sm text-[#05384C] placeholder:text-slate-400 focus:outline-none focus:border-[#0284C7] shadow-2xs"
+                className={`w-full min-h-[42px] ps-10 pe-3 rounded-xl bg-white border-2 ${theme.surfaceBorderClass} text-xs sm:text-sm ${theme.primaryTextClass} placeholder:text-slate-400 focus:outline-none shadow-2xs`}
               />
             </div>
 
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#05384C] border border-[#D49B2A]/60">
+            <div
+              className={`inline-flex items-center gap-1 p-1 rounded-xl ${theme.headerBgClass} border`}
+              style={{ borderColor: `${theme.accentHex}99` }}
+            >
               {(['EGP', 'USD', 'EUR'] as Currency[]).map((curr) => (
                 <button
                   key={curr}
@@ -383,7 +396,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                   onClick={() => onChangeCurrency(curr)}
                   className={`min-h-[32px] px-2.5 rounded-lg text-xs font-extrabold cursor-pointer transition-all ${
                     currency === curr
-                      ? 'bg-gradient-to-b from-[#FCE588] to-[#D49B2A] text-[#05384C]'
+                      ? `${theme.pillActiveGradientClass} ${theme.pillActiveTextClass}`
                       : 'text-white hover:bg-white/10'
                   }`}
                 >
@@ -398,7 +411,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                 onClick={() =>
                   document.getElementById('pos-current-order')?.scrollIntoView({ behavior: 'smooth' })
                 }
-                className="lg:hidden min-h-[38px] px-3 rounded-xl bg-gradient-to-b from-[#FCE588] to-[#D49B2A] text-[#05293A] text-xs font-extrabold flex items-center gap-1.5 shadow cursor-pointer"
+                className={`lg:hidden min-h-[38px] px-3 rounded-xl ${theme.pillActiveGradientClass} ${theme.pillActiveTextClass} text-xs font-extrabold flex items-center gap-1.5 shadow cursor-pointer`}
               >
                 <ShoppingCart className="w-3.5 h-3.5" />
                 <span className="tabular-nums">
@@ -410,7 +423,10 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
 
           {/* Collapsible Single-Button Categories & Items Drawer Panel */}
           {categoriesOpen && (
-            <div className="rounded-2xl bg-white/95 border-2 border-[#D49B2A]/70 p-3 shadow-lg grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[300px] overflow-y-auto">
+            <div
+              className="rounded-2xl bg-white/95 border-2 p-3 shadow-lg grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[300px] overflow-y-auto"
+              style={{ borderColor: theme.accentHex }}
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -419,11 +435,11 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                 }}
                 className={`min-h-[46px] px-3 py-2 rounded-xl border-2 flex items-center gap-2 text-xs font-extrabold transition-all cursor-pointer ${
                   selectedCat === 'offers'
-                    ? 'bg-gradient-to-b from-[#FCE588] via-[#E8BA4A] to-[#C88E22] text-[#05293A] border-[#FFF5C8]'
-                    : 'bg-gradient-to-b from-[#F5D27A] to-[#D49B2A] text-[#05293A] border-[#E5B84B]'
+                    ? `${theme.pillActiveGradientClass} ${theme.pillActiveTextClass} border-white/80 shadow`
+                    : `${theme.offerBannerGradientClass} ${theme.offerBannerTextClass} ${theme.offerBannerBorderClass}`
                 }`}
               >
-                <Star className="w-4 h-4 fill-[#05293A] shrink-0" />
+                <Star className="w-4 h-4 fill-current shrink-0" />
                 <span className="truncate">{t.todaysOffersBtn}</span>
               </button>
 
@@ -435,17 +451,18 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                 }}
                 className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center gap-2 text-xs font-bold transition-all cursor-pointer ${
                   selectedCat === 'all'
-                    ? 'bg-[#05384C] text-[#FCE588] border-[#F5D27A] shadow-sm'
-                    : 'bg-gradient-to-b from-[#0A5D7A] to-[#05384C] text-white border-sky-200/40 hover:brightness-110'
+                    ? `${theme.catActiveBarClass} border-white/80 shadow-sm`
+                    : `${theme.catIdleBarClass} border-white/25 hover:brightness-110`
                 }`}
               >
-                <LayoutGrid className="w-4 h-4 shrink-0 text-[#FCE588]" />
+                <LayoutGrid className="w-4 h-4 shrink-0" />
                 <span className="truncate">{t.allCategories}</span>
               </button>
 
               {categories.map((cat) => {
                 const active = selectedCat === cat.id;
                 const thumb =
+                  cat.imageUrl?.trim() ||
                   CATEGORY_THUMBNAILS[cat.id] ||
                   items.find((i) => i.categoryId === cat.id && i.imageUrl)?.imageUrl ||
                   '/freshly-images/ic_classic.webp';
@@ -459,13 +476,14 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                     }}
                     className={`min-h-[46px] px-2.5 py-1.5 rounded-xl border flex items-center gap-2 text-xs font-bold transition-all cursor-pointer ${
                       active
-                        ? 'bg-[#05384C] text-[#FCE588] border-[#F5D27A] ring-2 ring-[#F5D27A]/60'
-                        : 'bg-gradient-to-b from-[#0A5D7A] to-[#05384C] text-white border-sky-200/40 hover:brightness-110'
+                        ? `${theme.catActiveBarClass} ${theme.catActiveCardClass} shadow-sm`
+                        : `${theme.catIdleBarClass} border-white/25 hover:brightness-110`
                     }`}
                   >
                     <img
                       src={thumb}
                       alt={getCategoryName(cat, lang)}
+                      referrerPolicy="no-referrer"
                       className="w-7 h-7 rounded-lg object-cover bg-white shrink-0 border border-white/40"
                     />
                     <span className="truncate">{getCategoryName(cat, lang)}</span>
@@ -486,9 +504,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                   type="button"
                   onClick={() => addItemToCart(item)}
                   className={`group relative rounded-2xl overflow-hidden bg-white border-2 transition-all flex flex-col justify-between text-center shadow-xs hover:shadow-md cursor-pointer ${
-                    inCart
-                      ? 'border-[#D49B2A] ring-2 ring-[#FCE588]/70'
-                      : 'border-sky-200 hover:border-[#0284C7]'
+                    inCart ? theme.catActiveCardClass : theme.catIdleCardClass
                   }`}
                 >
                   <div className="aspect-square w-full bg-white overflow-hidden relative">
@@ -504,9 +520,9 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="bg-gradient-to-b from-[#08516B] to-[#042E3F] px-2 py-2 text-white">
+                  <div className={`${theme.primaryBtnGradientClass} px-2 py-2 text-white`}>
                     <div className="text-[11px] font-bold truncate">{getItemName(item, lang)}</div>
-                    <div className="text-xs font-extrabold tabular-nums text-[#FCE588] mt-0.5">
+                    <div className={`text-xs font-extrabold tabular-nums mt-0.5 ${theme.accentTextClass}`}>
                       {formatMoney(price, currency, lang)}
                     </div>
                   </div>
@@ -519,12 +535,12 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
         {/* Right "Current Order" Cart Panel */}
         <aside
           id="pos-current-order"
-          className="lg:col-span-5 xl:col-span-4 rounded-2xl overflow-hidden bg-white border-2 border-[#08516B]/40 shadow-lg flex flex-col"
+          className={`lg:col-span-5 xl:col-span-4 rounded-2xl overflow-hidden bg-white border-2 ${theme.surfaceBorderClass} shadow-lg flex flex-col`}
         >
           {/* Header */}
-          <div className="bg-gradient-to-b from-[#08516B] to-[#05384C] text-white px-4 py-3 flex items-center justify-between gap-2">
+          <div className={`${theme.primaryBtnGradientClass} text-white px-4 py-3 flex items-center justify-between gap-2`}>
             <div className="flex items-center gap-2">
-              <ShoppingCart className="w-5 h-5 text-[#FCE588]" />
+              <ShoppingCart className={`w-5 h-5 ${theme.accentTextClass}`} />
               <h3 className="text-base font-extrabold">{t.currentOrder}</h3>
             </div>
             <input
@@ -533,19 +549,21 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
               onChange={(e) => setTableNumber(e.target.value)}
               placeholder={t.roomPlaceholder}
               aria-label={t.roomLabel}
-              className="w-24 min-h-[30px] px-2 rounded-lg bg-white/15 border border-sky-200/40 text-xs font-bold text-[#FCE588] placeholder:text-sky-200/70 text-center focus:outline-none"
+              className={`w-24 min-h-[30px] px-2 rounded-lg bg-white/15 border border-white/30 text-xs font-bold ${theme.accentTextClass} placeholder:text-white/60 text-center focus:outline-none`}
             />
           </div>
 
-          {/* Gold Table Header */}
-          <div className="grid grid-cols-12 px-3 py-2 bg-gradient-to-r from-[#DFAA3A] via-[#F7DE8B] to-[#DFAA3A] text-[#05293A] text-xs font-extrabold">
+          {/* Accent Table Header */}
+          <div
+            className={`grid grid-cols-12 px-3 py-2 ${theme.offerBannerGradientClass} ${theme.offerBannerTextClass} text-xs font-extrabold`}
+          >
             <div className="col-span-5">{t.itemCol}</div>
             <div className="col-span-4 text-center">{t.qtyCol}</div>
             <div className="col-span-3 text-end">{t.priceCol}</div>
           </div>
 
           {/* Cart Items */}
-          <div className="flex-1 min-h-[220px] max-h-[290px] overflow-y-auto divide-y divide-sky-100 px-3">
+          <div className="flex-1 min-h-[220px] max-h-[290px] overflow-y-auto divide-y divide-slate-100 px-3">
             {cart.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-400">{t.emptyCart}</div>
             ) : (
@@ -561,9 +579,9 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                       <img
                         src={line.item.imageUrl}
                         alt={getItemName(line.item, lang)}
-                        className="w-8 h-8 rounded-lg object-cover shrink-0 border border-sky-100"
+                        className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-200"
                       />
-                      <span className="font-bold text-[#05384C] truncate">
+                      <span className={`font-bold ${theme.primaryTextClass} truncate`}>
                         {getItemName(line.item, lang)}
                       </span>
                     </div>
@@ -572,24 +590,24 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => updateLineQty(line.item.id, -1)}
-                        className="w-6 h-6 rounded-full border border-sky-200 bg-[#F4FAFC] flex items-center justify-center text-[#05384C] hover:bg-sky-100 cursor-pointer"
+                        className={`w-6 h-6 rounded-full border ${theme.surfaceBorderClass} ${theme.surfaceSoftBgClass} flex items-center justify-center ${theme.primaryTextClass} hover:brightness-95 cursor-pointer`}
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <span className="w-5 text-center font-extrabold tabular-nums text-[#05384C]">
+                      <span className={`w-5 text-center font-extrabold tabular-nums ${theme.primaryTextClass}`}>
                         {line.qty}
                       </span>
                       <button
                         type="button"
                         onClick={() => updateLineQty(line.item.id, 1)}
-                        className="w-6 h-6 rounded-full border border-sky-200 bg-[#F4FAFC] flex items-center justify-center text-[#05384C] hover:bg-sky-100 cursor-pointer"
+                        className={`w-6 h-6 rounded-full border ${theme.surfaceBorderClass} ${theme.surfaceSoftBgClass} flex items-center justify-center ${theme.primaryTextClass} hover:brightness-95 cursor-pointer`}
                       >
                         <Plus className="w-3 h-3" />
                       </button>
                     </div>
 
                     <div className="col-span-3 flex items-center justify-end gap-1">
-                      <span className="font-extrabold tabular-nums text-[#05384C]">
+                      <span className={`font-extrabold tabular-nums ${theme.primaryTextClass}`}>
                         {formatMoney(lineTotal, currency, lang)}
                       </span>
                       <button
@@ -608,10 +626,10 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
           </div>
 
           {/* Discount, Tax & Total Footer */}
-          <div className="p-3 bg-[#E9F6FC] border-t border-sky-200 space-y-2">
-            <div className="flex items-center justify-between gap-2 bg-white/85 rounded-xl px-3 py-1.5 border border-sky-200 text-xs">
-              <span className="flex items-center gap-1.5 font-bold text-[#05384C]">
-                <Tag className="w-3.5 h-3.5 text-[#08516B]" />
+          <div className={`p-3 ${theme.surfaceSoftBgClass} border-t ${theme.surfaceBorderClass} space-y-2`}>
+            <div className={`flex items-center justify-between gap-2 bg-white/85 rounded-xl px-3 py-1.5 border ${theme.surfaceBorderClass} text-xs`}>
+              <span className={`flex items-center gap-1.5 font-bold ${theme.primaryTextClass}`}>
+                <Tag className="w-3.5 h-3.5" />
                 <span>{t.discountLabel}</span>
               </span>
               <div className="flex items-center gap-1.5">
@@ -621,15 +639,15 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                   step="1"
                   value={discountInput}
                   onChange={(e) => setDiscountInput(Number(e.target.value))}
-                  className="w-20 min-h-[30px] px-2 rounded-lg border border-sky-200 bg-white text-end font-extrabold tabular-nums text-[#05384C]"
+                  className={`w-20 min-h-[30px] px-2 rounded-lg border ${theme.surfaceBorderClass} bg-white text-end font-extrabold tabular-nums ${theme.primaryTextClass}`}
                 />
                 <span className="font-bold text-slate-500">{currency}</span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 bg-white/85 rounded-xl px-3 py-1.5 border border-sky-200 text-xs">
-              <span className="flex items-center gap-1.5 font-bold text-[#05384C]">
-                <Percent className="w-3.5 h-3.5 text-[#08516B]" />
+            <div className={`flex items-center justify-between gap-2 bg-white/85 rounded-xl px-3 py-1.5 border ${theme.surfaceBorderClass} text-xs`}>
+              <span className={`flex items-center gap-1.5 font-bold ${theme.primaryTextClass}`}>
+                <Percent className="w-3.5 h-3.5" />
                 <span>{t.tax}</span>
               </span>
               <div className="flex items-center gap-1.5">
@@ -639,20 +657,20 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                   step="0.5"
                   value={taxValue}
                   onChange={(e) => setCustomTaxOverride(Number(e.target.value))}
-                  className="w-20 min-h-[30px] px-2 rounded-lg border border-sky-200 bg-white text-end font-extrabold tabular-nums text-[#05384C]"
+                  className={`w-20 min-h-[30px] px-2 rounded-lg border ${theme.surfaceBorderClass} bg-white text-end font-extrabold tabular-nums ${theme.primaryTextClass}`}
                 />
                 <span className="font-bold text-slate-500">{currency}</span>
               </div>
             </div>
 
-            <div className="rounded-xl bg-gradient-to-b from-[#08516B] to-[#042E3F] text-white px-4 py-2.5 flex items-center justify-between">
+            <div className={`rounded-xl ${theme.primaryBtnGradientClass} text-white px-4 py-2.5 flex items-center justify-between`}>
               <div>
                 <div className="text-sm font-extrabold">{t.total}</div>
-                <div className="text-[10px] text-sky-200 tabular-nums">
+                <div className="text-[10px] text-white/75 tabular-nums">
                   {equivalents.EGP} EGP · €{equivalents.EUR.toFixed(2)} · ${equivalents.USD.toFixed(2)}
                 </div>
               </div>
-              <div className="text-xl font-extrabold tabular-nums text-[#FCE588]">
+              <div className={`text-xl font-extrabold tabular-nums ${theme.accentTextClass}`}>
                 {formatMoney(grandTotal, currency, lang)}
               </div>
             </div>
@@ -660,15 +678,15 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
         </aside>
       </div>
 
-      {/* Bottom POS Action Toolbar matching Reference */}
+      {/* Bottom POS Action Toolbar */}
       <div className="px-3 sm:px-4 pb-3 sm:pb-4">
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
           <button
             type="button"
             onClick={onBackToMenu}
-            className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+            className={`min-h-[48px] px-3 rounded-xl ${theme.primaryBtnGradientClass} text-white border border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer`}
           >
-            <Home className="w-4 h-4 text-[#FCE588]" />
+            <Home className={`w-4 h-4 ${theme.accentTextClass}`} />
             <span>{t.posHome}</span>
           </button>
 
@@ -676,9 +694,9 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             <button
               type="button"
               onClick={() => onNavigateTab('orders')}
-              className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+              className={`min-h-[48px] px-3 rounded-xl ${theme.primaryBtnGradientClass} text-white border border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer`}
             >
-              <ClipboardList className="w-4 h-4 text-[#FCE588]" />
+              <ClipboardList className={`w-4 h-4 ${theme.accentTextClass}`} />
               <span>{t.tabOrders.split(' ')[0]}</span>
             </button>
           )}
@@ -687,9 +705,9 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             <button
               type="button"
               onClick={() => onNavigateTab('analytics')}
-              className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+              className={`min-h-[48px] px-3 rounded-xl ${theme.primaryBtnGradientClass} text-white border border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer`}
             >
-              <BarChart3 className="w-4 h-4 text-[#FCE588]" />
+              <BarChart3 className={`w-4 h-4 ${theme.accentTextClass}`} />
               <span>{t.tabAnalytics.split(' ')[0]}</span>
             </button>
           )}
@@ -698,9 +716,9 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             <button
               type="button"
               onClick={() => onNavigateTab('settings')}
-              className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+              className={`min-h-[48px] px-3 rounded-xl ${theme.primaryBtnGradientClass} text-white border border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer`}
             >
-              <Settings className="w-4 h-4 text-[#FCE588]" />
+              <Settings className={`w-4 h-4 ${theme.accentTextClass}`} />
               <span>{t.tabSettings.split(' ')[0]}</span>
             </button>
           )}
@@ -709,9 +727,9 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             type="button"
             disabled={cart.length === 0 && !lastCompletedOrder}
             onClick={handlePrintCurrentOrLast}
-            className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+            className={`min-h-[48px] px-3 rounded-xl ${theme.primaryBtnGradientClass} text-white border border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 disabled:opacity-50 cursor-pointer`}
           >
-            <Printer className="w-4 h-4 text-[#FCE588]" />
+            <Printer className={`w-4 h-4 ${theme.accentTextClass}`} />
             <span>{t.printBill}</span>
           </button>
 
@@ -723,11 +741,11 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             }}
             className={`min-h-[48px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
               selectedPayment === 'cash'
-                ? 'bg-gradient-to-b from-[#0F7496] to-[#064157] text-[#FCE588] border-[#FCE588]'
-                : 'bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border-sky-300/40'
+                ? `${theme.catActiveBarClass} border-white/80`
+                : `${theme.primaryBtnGradientClass} text-white border-white/25`
             }`}
           >
-            <Wallet className="w-4 h-4 text-[#FCE588]" />
+            <Wallet className="w-4 h-4" />
             <span>{t.cashPay}</span>
           </button>
 
@@ -747,7 +765,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             type="button"
             disabled={cart.length === 0 || submitting}
             onClick={() => submitOrder(selectedPayment, true)}
-            className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#FCE588] via-[#E8BA4A] to-[#C88E22] text-[#05293A] border border-[#FFF5C8] text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 hover:brightness-105 disabled:opacity-50 cursor-pointer shadow-md"
+            className={`min-h-[48px] px-3 rounded-xl ${theme.pillActiveGradientClass} ${theme.pillActiveTextClass} border border-white/70 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 hover:brightness-105 disabled:opacity-50 cursor-pointer shadow-md`}
           >
             <Check className="w-4 h-4 stroke-[3]" />
             <span>{t.completeOrder}</span>

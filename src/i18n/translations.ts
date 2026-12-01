@@ -249,6 +249,26 @@ export interface Translations {
   pendingInvitesTitle: string;
   accountActiveLabel: string;
   editPermissionsBtn: string;
+  categoryPhotosTitle: string;
+  categoryPhotosSub: string;
+  changeCategoryPhoto: string;
+  resetCategoryPhoto: string;
+  todaysOffersBannerConfig: string;
+  todaysOffersTitleInput: string;
+  todaysOffersSubtitleInput: string;
+  saveBannerText: string;
+  editDealBtn: string;
+  qrCustomizeTitle: string;
+  qrLogoUploadLabel: string;
+  qrTitleLabel: string;
+  qrSubtitleLabel: string;
+  qrHeadlineLabel: string;
+  qrFooterLabel: string;
+  saveQrSettings: string;
+  qrDefaultHeadline: string;
+  qrDefaultFooter: string;
+  appThemesSectionTitle: string;
+  appThemesSectionSub: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -493,6 +513,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     pendingInvitesTitle: 'حسابات الموظفين المضافة (بانتظار أول دخول)',
     accountActiveLabel: 'الحساب مفعّل',
     editPermissionsBtn: 'تعديل الصلاحيات',
+    categoryPhotosTitle: 'صور وأسماء الأقسام في المنيو',
+    categoryPhotosSub: 'غيّر صورة أي قسم من أقسام المنيو لتظهر فوراً للعملاء وفي شاشة الكاشير.',
+    changeCategoryPhoto: 'تغيير الصورة',
+    resetCategoryPhoto: 'الصورة الافتراضية',
+    todaysOffersBannerConfig: 'تخصيص جملة وعنوان عروض اليوم',
+    todaysOffersTitleInput: 'عنوان عروض اليوم (مثال: عروض اليوم)',
+    todaysOffersSubtitleInput: 'الوصف أسفل العنوان',
+    saveBannerText: 'حفظ نص عروض اليوم',
+    editDealBtn: 'تعديل العرض',
+    qrCustomizeTitle: 'تخصيص بطاقة QR واللوجو والنصوص',
+    qrLogoUploadLabel: 'لوجو بطاقة QR',
+    qrTitleLabel: 'عنوان البطاقة الرئيسي',
+    qrSubtitleLabel: 'النص الفرعي أسفل العنوان',
+    qrHeadlineLabel: 'سطر الدعوة أسفل الباركود',
+    qrFooterLabel: 'النص الختامي أسفل البطاقة',
+    saveQrSettings: 'حفظ بطاقة QR',
+    qrDefaultHeadline: 'امسح الكود لتصفح المنيو بـ 5 لغات',
+    qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
+    appThemesSectionTitle: 'تغيير ثيم وألوان التطبيق والمنيو',
+    appThemesSectionSub: 'اختر الشكل والألوان المناسبة لهوية المنيو والتطبيق وسيتم تطبيقها فوراً بعد الحفظ.',
   },
   en: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -735,6 +775,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     pendingInvitesTitle: 'Created Employee Accounts (Pending First Sign-In)',
     accountActiveLabel: 'Account Active',
     editPermissionsBtn: 'Edit Permissions',
+    categoryPhotosTitle: 'Menu Category Photos & Titles',
+    categoryPhotosSub: 'Customize any category photo to update the customer menu and POS drawer immediately.',
+    changeCategoryPhoto: 'Change Photo',
+    resetCategoryPhoto: 'Reset Default',
+    todaysOffersBannerConfig: "Customize Today's Offers Text",
+    todaysOffersTitleInput: "Today's Offers Title",
+    todaysOffersSubtitleInput: 'Offers Subtitle',
+    saveBannerText: "Save Today's Offers Text",
+    editDealBtn: 'Edit Deal',
+    qrCustomizeTitle: 'Customize QR Card Logo & All Texts',
+    qrLogoUploadLabel: 'QR Card Logo',
+    qrTitleLabel: 'Card Main Title',
+    qrSubtitleLabel: 'Card Subtitle',
+    qrHeadlineLabel: 'Bottom Callout Headline',
+    qrFooterLabel: 'Bottom Footer Line',
+    saveQrSettings: 'Save QR Card',
+    qrDefaultHeadline: 'SCAN FOR 5-LANGUAGE MENU',
+    qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
+    appThemesSectionTitle: 'App & Menu Theme Studio',
+    appThemesSectionSub: 'Choose a visual theme and color palette for the entire app and customer menu.',
   },
   fr: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -977,6 +1037,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     pendingInvitesTitle: 'Comptes créés (en attente de connexion)',
     accountActiveLabel: 'Compte actif',
     editPermissionsBtn: 'Permissions',
+    categoryPhotosTitle: 'Photos & Titres des Catégories',
+    categoryPhotosSub: 'Personnalisez l’image de chaque catégorie pour le menu client et la caisse.',
+    changeCategoryPhoto: 'Changer la photo',
+    resetCategoryPhoto: 'Par défaut',
+    todaysOffersBannerConfig: 'Personnaliser le titre Offres du Jour',
+    todaysOffersTitleInput: 'Titre Offres du Jour',
+    todaysOffersSubtitleInput: 'Sous-titre des offres',
+    saveBannerText: 'Enregistrer le texte',
+    editDealBtn: 'Modifier',
+    qrCustomizeTitle: 'Personnaliser la carte QR & le Logo',
+    qrLogoUploadLabel: 'Logo de la carte QR',
+    qrTitleLabel: 'Titre principal',
+    qrSubtitleLabel: 'Sous-titre',
+    qrHeadlineLabel: 'Accroche sous le QR',
+    qrFooterLabel: 'Pied de carte',
+    saveQrSettings: 'Enregistrer la carte QR',
+    qrDefaultHeadline: 'SCANNEZ POUR LE MENU EN 5 LANGUES',
+    qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
+    appThemesSectionTitle: 'Thèmes & Couleurs du Menu',
+    appThemesSectionSub: 'Choisissez un thème visuel pour l’application et le menu client.',
   },
   de: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -1219,6 +1299,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     pendingInvitesTitle: 'Erstellte Konten (warten auf erste Anmeldung)',
     accountActiveLabel: 'Konto aktiv',
     editPermissionsBtn: 'Berechtigungen',
+    categoryPhotosTitle: 'Kategoriebilder & Titel',
+    categoryPhotosSub: 'Passen Sie jedes Kategoriebild für das Kundenmenü und die Kasse an.',
+    changeCategoryPhoto: 'Bild ändern',
+    resetCategoryPhoto: 'Standard',
+    todaysOffersBannerConfig: 'Tagesangebote-Text anpassen',
+    todaysOffersTitleInput: 'Titel der Tagesangebote',
+    todaysOffersSubtitleInput: 'Untertitel der Angebote',
+    saveBannerText: 'Text speichern',
+    editDealBtn: 'Bearbeiten',
+    qrCustomizeTitle: 'QR-Karte, Logo & Texte anpassen',
+    qrLogoUploadLabel: 'QR-Karten-Logo',
+    qrTitleLabel: 'Haupttitel',
+    qrSubtitleLabel: 'Untertitel',
+    qrHeadlineLabel: 'Hinweiszeile unten',
+    qrFooterLabel: 'Fußzeile',
+    saveQrSettings: 'QR-Karte speichern',
+    qrDefaultHeadline: 'SCANNEN FÜR 5-SPRACHEN-MENÜ',
+    qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
+    appThemesSectionTitle: 'App- & Menü-Themes',
+    appThemesSectionSub: 'Wählen Sie ein Farbthema für die gesamte App und das Kundenmenü.',
   },
   ru: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -1461,5 +1561,25 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     pendingInvitesTitle: 'Созданные аккаунты (ожидают первого входа)',
     accountActiveLabel: 'Аккаунт активен',
     editPermissionsBtn: 'Права доступа',
+    categoryPhotosTitle: 'Фото и названия разделов меню',
+    categoryPhotosSub: 'Измените фото любого раздела для меню гостей и экрана кассира.',
+    changeCategoryPhoto: 'Изменить фото',
+    resetCategoryPhoto: 'Сбросить',
+    todaysOffersBannerConfig: 'Настройка текста «Акции дня»',
+    todaysOffersTitleInput: 'Заголовок акций дня',
+    todaysOffersSubtitleInput: 'Подзаголовок акций',
+    saveBannerText: 'Сохранить текст',
+    editDealBtn: 'Редактировать',
+    qrCustomizeTitle: 'Настройка QR-карты, лого и текстов',
+    qrLogoUploadLabel: 'Логотип QR-карты',
+    qrTitleLabel: 'Главный заголовок',
+    qrSubtitleLabel: 'Подзаголовок',
+    qrHeadlineLabel: 'Строка призыва',
+    qrFooterLabel: 'Нижняя строка',
+    saveQrSettings: 'Сохранить QR-карту',
+    qrDefaultHeadline: 'СКАНИРУЙТЕ ДЛЯ МЕНЮ НА 5 ЯЗЫКАХ',
+    qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
+    appThemesSectionTitle: 'Темы оформления и цвета меню',
+    appThemesSectionSub: 'Выберите цветовую тему для всего приложения и меню гостей.',
   },
 };

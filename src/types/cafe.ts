@@ -4,6 +4,14 @@ export type Currency = 'EGP' | 'EUR' | 'USD';
 
 export type LogoPalette = 'aegean' | 'lagoon' | 'abyssal' | 'coral_tide';
 
+export type AppThemeId =
+  | 'coastal_gold'
+  | 'emerald_marina'
+  | 'sunset_amber'
+  | 'midnight_velvet'
+  | 'ivory_espresso'
+  | 'coral_reef';
+
 export type OrderStatus = 'pending' | 'preparing' | 'ready' | 'served' | 'cancelled';
 
 export type PaymentMethod = 'card' | 'apple_pay' | 'instapay' | 'cash';
@@ -14,6 +22,7 @@ export interface CafeSettings {
   cafeName: string;
   tagline: string;
   logoPalette: LogoPalette;
+  appTheme?: AppThemeId;
   defaultCurrency: Currency;
   rateEgpPerUsd: number;
   rateEurPerUsd: number;
@@ -24,6 +33,13 @@ export interface CafeSettings {
   receiptFooter: string;
   soundAlertsEnabled: boolean;
   logoUrl?: string;
+  todaysOffersTitle?: string;
+  todaysOffersSubtitle?: string;
+  qrLogoUrl?: string;
+  qrTitle?: string;
+  qrSubtitle?: string;
+  qrHeadline?: string;
+  qrFooterText?: string;
   updatedAt?: unknown;
 }
 
@@ -37,6 +53,7 @@ export interface MenuCategory {
   nameFr: string;
   nameDe: string;
   nameRu: string;
+  imageUrl?: string;
 }
 
 export interface MenuItem {

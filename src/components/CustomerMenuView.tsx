@@ -41,6 +41,7 @@ import { TRANSLATIONS } from '../i18n/translations';
 import { formatMoney, getAllCurrencyEquivalents, getItemPriceInCurrency } from '../utils/currency';
 import { getCategoryName, getDealTitle, getItemDesc, getItemName } from './LocalizedHelper';
 import { CoastalLogo, LOGO_PALETTES } from './CoastalLogo';
+import { getAppTheme } from '../constants/themes';
 
 interface CustomerMenuViewProps {
   lang: Language;
@@ -112,6 +113,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
 }) => {
   const t = TRANSLATIONS[lang];
   const palette = LOGO_PALETTES[settings.logoPalette] || LOGO_PALETTES.aegean;
+  const theme = useMemo(() => getAppTheme(settings.appTheme), [settings.appTheme]);
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -482,9 +484,9 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   }
 
   return (
-    <div className="pb-28 bg-gradient-to-b from-[#E3F5FC] via-[#F4FAFC] to-[#E6F6FD]">
-      {/* 1. Luxury Yacht & Sunlit Ocean Hero Banner */}
-      <section className="relative overflow-hidden border-b-2 border-[#D49B2A]/70 bg-[#05384C]">
+    <div className={`pb-28 ${theme.menuPageBgClass}`}>
+      {/* 1. Luxury Hero Banner */}
+      <section className={`relative overflow-hidden border-b-2 ${theme.headerBorderClass} ${theme.headerBgClass}`}>
         <img
           src={YACHT_HERO_IMAGE_PATH}
           alt={settings.cafeName}
@@ -494,8 +496,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
         <div
           className="absolute inset-0"
           style={{
-            background:
-              'linear-gradient(105deg, rgba(4,40,58,0.84) 0%, rgba(7,68,94,0.48) 52%, rgba(5,45,66,0.38) 100%)',
+            background: theme.heroOverlay,
           }}
         />
 
@@ -514,33 +515,30 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                 <h1
                   className="font-pacifico text-4xl sm:text-5xl font-normal tracking-wide leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]"
                   style={{
-                    background: 'linear-gradient(180deg, #FFF7D1 0%, #F2C357 52%, #B87B14 100%)',
+                    background: `linear-gradient(180deg, #FFF7D1 0%, ${theme.accentLightHex} 52%, ${theme.accentHex} 100%)`,
                     WebkitBackgroundClip: 'text',
                     WebkitTextFillColor: 'transparent',
                   }}
                 >
                   FRESHLY
                 </h1>
-                <div className="mt-0.5 text-xs sm:text-sm font-bold tracking-[0.18em] text-[#FFE59B] drop-shadow uppercase">
+                <div className={`mt-0.5 text-xs sm:text-sm font-bold tracking-[0.18em] ${theme.accentTextClass} drop-shadow uppercase`}>
                   Premier Beveridge Co
                 </div>
               </div>
             </div>
 
-            {/* Right Tagline Gold Ribbon + Side-by-Side Currency & Language Buttons + Quick Actions */}
+            {/* Right Tagline Ribbon + Side-by-Side Currency & Language Buttons + Quick Actions */}
             <div className="flex flex-col items-start md:items-end gap-3">
               <div
-                className="px-5 py-2 rounded-xl border border-[#FFF2BE]/80 shadow-lg text-[#05293A] font-bold text-sm sm:text-base italic tracking-wide"
-                style={{
-                  background: 'linear-gradient(90deg, #F7DE8B 0%, #DFAA3A 55%, #C98B1B 100%)',
-                }}
+                className={`px-5 py-2 rounded-xl border ${theme.offerBannerBorderClass} ${theme.offerBannerGradientClass} ${theme.offerBannerTextClass} shadow-lg font-bold text-sm sm:text-base italic tracking-wide`}
               >
                 {settings.tagline || 'Good Drinks... Good Mood'}
               </div>
 
               {/* Currency & Language Buttons Side-by-Side Directly Under Tagline */}
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#05384C]/85 border border-[#F5D27A]/60 shadow-md">
+                <div className={`inline-flex items-center gap-1 p-1 rounded-xl ${theme.headerBgClass}/90 border ${theme.headerBorderClass} shadow-md`}>
                   {(['EGP', 'USD', 'EUR'] as Currency[]).map((code) => {
                     const active = currency === code;
                     return (
@@ -550,8 +548,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                         onClick={() => onCurrencyChange(code)}
                         className={`min-h-[34px] px-3 rounded-lg text-xs font-extrabold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
                           active
-                            ? 'bg-gradient-to-b from-[#F9DF8B] via-[#E3AC3B] to-[#C28416] text-[#05293A] shadow-sm'
-                            : 'bg-white/90 text-[#05384C] hover:bg-white'
+                            ? `${theme.pillActiveGradientClass} ${theme.pillActiveTextClass} shadow-sm`
+                            : `bg-white/92 ${theme.primaryTextClass} hover:bg-white`
                         }`}
                       >
                         {code}
@@ -560,7 +558,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   })}
                 </div>
 
-                <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#05384C]/85 border border-[#F5D27A]/60 shadow-md">
+                <div className={`inline-flex flex-wrap items-center gap-1 p-1 rounded-xl ${theme.headerBgClass}/90 border ${theme.headerBorderClass} shadow-md`}>
                   {heroLanguages.map((item) => {
                     const active = lang === item.code;
                     return (
@@ -570,8 +568,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                         onClick={() => onLanguageChange(item.code)}
                         className={`min-h-[34px] px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                           active
-                            ? 'bg-gradient-to-b from-[#F9DF8B] via-[#E3AC3B] to-[#C28416] text-[#05293A] shadow-sm'
-                            : 'bg-white/90 text-[#05384C] hover:bg-white'
+                            ? `${theme.pillActiveGradientClass} ${theme.pillActiveTextClass} shadow-sm`
+                            : `bg-white/92 ${theme.primaryTextClass} hover:bg-white`
                         }`}
                       >
                         <span>{item.label}</span>
@@ -586,9 +584,9 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setQrModalOpen(true)}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-[#05384C]/90 border border-[#F5D27A]/70 text-[#FFF2BE] text-xs font-semibold flex items-center gap-2 hover:bg-[#05384C] transition-colors cursor-pointer"
+                  className={`min-h-[38px] px-3.5 rounded-xl ${theme.headerBgClass}/90 border ${theme.headerBorderClass} ${theme.accentTextClass} text-xs font-semibold flex items-center gap-2 hover:brightness-110 transition-colors cursor-pointer`}
                 >
-                  <QrCode className="w-4 h-4 text-[#F5D27A]" />
+                  <QrCode className={`w-4 h-4 ${theme.accentTextClass}`} />
                   <span>{t.singleQrLabel}</span>
                 </button>
 
@@ -598,10 +596,10 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
                     alertsEnabled
                       ? 'bg-emerald-900/85 border-emerald-300/60 text-emerald-100'
-                      : 'bg-white/92 border-sky-200 text-[#05384C] hover:bg-white'
+                      : `bg-white/92 ${theme.surfaceBorderClass} ${theme.primaryTextClass} hover:bg-white`
                   }`}
                 >
-                  <BellRing className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <BellRing className="w-3.5 h-3.5" style={{ color: theme.secondaryHex }} />
                   <span>{alertsEnabled ? t.alertsActive : t.enableAlerts}</span>
                 </button>
               </div>
@@ -611,28 +609,28 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
       </section>
 
       {/* 2. TODAY'S OFFERS FIRST IN MENU WITH DATE */}
-      <section className="relative overflow-hidden border-b border-sky-200/80">
+      <section className={`relative overflow-hidden border-b ${theme.surfaceBorderClass}`}>
         <img
           src={OCEAN_BACKDROP_IMAGE_PATH}
           alt=""
           aria-hidden="true"
           loading="lazy"
           decoding="async"
-          className="absolute inset-0 w-full h-full object-cover opacity-35"
+          className="absolute inset-0 w-full h-full object-cover opacity-30"
         />
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-7">
-          {/* Gold Ribbon Header + Offer Date */}
-          <div className="max-w-xl mx-auto rounded-2xl border-2 border-[#FFF2BE] px-5 py-3.5 text-center shadow-lg bg-gradient-to-r from-[#DFAA3A] via-[#F6DC87] to-[#DFAA3A]">
-            <div className="flex flex-wrap items-center justify-center gap-2 text-lg sm:text-2xl font-extrabold text-[#05293A]">
-              <Star className="w-5 h-5 fill-[#05293A] text-[#05293A]" />
-              <span>{t.todaysOffersTitle}</span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#05384C] text-[#FFE59B] text-xs font-bold">
+          {/* Ribbon Header + Offer Date */}
+          <div className={`max-w-xl mx-auto rounded-2xl border-2 ${theme.offerBannerBorderClass} px-5 py-3.5 text-center shadow-lg ${theme.offerBannerGradientClass}`}>
+            <div className={`flex flex-wrap items-center justify-center gap-2 text-lg sm:text-2xl font-extrabold ${theme.offerBannerTextClass}`}>
+              <Star className="w-5 h-5 fill-current" />
+              <span>{settings.todaysOffersTitle?.trim() || t.todaysOffersTitle}</span>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg ${theme.headerBgClass} ${theme.accentTextClass} text-xs font-bold`}>
                 <Calendar className="w-3.5 h-3.5" />
                 <span>{formattedOfferDate}</span>
               </span>
             </div>
-            <div className="text-xs sm:text-sm font-semibold text-[#05384C]/90 mt-1">
-              {t.todaysOffersSub}
+            <div className={`text-xs sm:text-sm font-semibold ${theme.offerBannerTextClass} opacity-90 mt-1`}>
+              {settings.todaysOffersSubtitle?.trim() || t.todaysOffersSub}
             </div>
             {activeDeal && (
               <button
@@ -642,7 +640,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   setAppliedDeal(activeDeal);
                   setCartOpen(true);
                 }}
-                className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#05384C] text-[#FFE59B] text-xs font-mono-tabular font-bold hover:bg-[#042A39] cursor-pointer"
+                className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg ${theme.headerBgClass} ${theme.accentTextClass} text-xs font-mono-tabular font-bold hover:brightness-110 cursor-pointer`}
               >
                 <Tag className="w-3.5 h-3.5" />
                 <span>
@@ -660,7 +658,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
               return (
                 <article
                   key={`offer_${item.id}`}
-                  className="bg-white rounded-2xl border-2 border-sky-200/90 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                  className={`bg-white rounded-2xl border-2 ${theme.surfaceBorderClass} overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between`}
                 >
                   <button
                     type="button"
@@ -686,23 +684,23 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedItem(item)}
-                      className="text-xs sm:text-sm font-bold text-[#05384C] hover:text-[#0284C7] line-clamp-1 cursor-pointer"
+                      className={`text-xs sm:text-sm font-bold ${theme.primaryTextClass} hover:opacity-80 line-clamp-1 cursor-pointer`}
                     >
                       {getItemName(item, lang)}
                     </button>
                   </div>
 
-                  {/* Deep Ocean-Teal Price + Quick Add Bar */}
+                  {/* Theme Price + Quick Add Bar */}
                   <button
                     type="button"
                     onClick={() => addToCart(item)}
                     className={`mx-2 mb-2 min-h-[38px] px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       isAdded
                         ? 'bg-emerald-600 text-white'
-                        : 'bg-gradient-to-b from-[#074B63] to-[#042E3F] text-white hover:brightness-110'
+                        : `${theme.primaryBtnGradientClass} text-white hover:brightness-110`
                     }`}
                   >
-                    <span className="tabular-nums text-[#FFE59B]">
+                    <span className={`tabular-nums ${theme.accentTextClass}`}>
                       {formatMoney(unitPrice, currency, lang)}
                     </span>
                     <span className="flex items-center gap-1 text-[11px]">
@@ -716,13 +714,13 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
         </div>
       </section>
 
-      {/* 3. Ornate Deep Ocean-Teal Arched "Our Menu" Header */}
+      {/* 3. Ornate Arched "Our Menu" Header */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 relative z-10">
-        <div className="max-w-xl mx-auto rounded-2xl border-2 border-[#E5B84B] bg-gradient-to-b from-[#074B63] to-[#042D3D] px-6 py-3 text-center shadow-lg">
+        <div className={`max-w-xl mx-auto rounded-2xl border-2 ${theme.menuHeaderBorderClass} ${theme.menuHeaderGradientClass} px-6 py-3 text-center shadow-lg`}>
           <div className="text-xl sm:text-2xl font-extrabold text-white tracking-wide">
             {t.ourMenuTitle}
           </div>
-          <div className="text-xs sm:text-sm text-[#CBEAF7] mt-0.5">{t.chooseFavoriteDrink}</div>
+          <div className={`text-xs sm:text-sm ${theme.menuHeaderSubTextClass} mt-0.5`}>{t.chooseFavoriteDrink}</div>
         </div>
       </div>
 
@@ -735,8 +733,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
             onClick={() => selectCategoryAndScroll('all')}
             className={`group rounded-2xl overflow-hidden bg-white border-2 transition-all text-center shadow-xs hover:shadow-md cursor-pointer ${
               selectedCategory === 'all'
-                ? 'border-[#D49B2A] ring-2 ring-[#F5D27A]/70'
-                : 'border-sky-200 hover:border-[#0284C7]'
+                ? theme.catActiveCardClass
+                : theme.catIdleCardClass
             }`}
           >
             <div className="aspect-[4/3] w-full overflow-hidden bg-sky-100">
@@ -750,8 +748,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
             <div
               className={`py-2 px-2 text-xs sm:text-sm font-bold truncate ${
                 selectedCategory === 'all'
-                  ? 'bg-gradient-to-b from-[#F5D27A] to-[#C88E1D] text-[#05293A]'
-                  : 'bg-gradient-to-b from-[#074A63] to-[#042E3F] text-white'
+                  ? theme.catActiveBarClass
+                  : theme.catIdleBarClass
               }`}
             >
               {t.allDrinksCard}
@@ -761,6 +759,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
           {categories.map((cat) => {
             const active = selectedCategory === cat.id;
             const catThumb =
+              cat.imageUrl?.trim() ||
               CATEGORY_THUMBNAILS[cat.id] ||
               items.find((i) => i.categoryId === cat.id && i.imageUrl)?.imageUrl ||
               '/freshly-images/ic_classic.webp';
@@ -771,24 +770,25 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                 onClick={() => selectCategoryAndScroll(cat.id)}
                 className={`group rounded-2xl overflow-hidden bg-white border-2 transition-all text-center shadow-xs hover:shadow-md cursor-pointer ${
                   active
-                    ? 'border-[#D49B2A] ring-2 ring-[#F5D27A]/70'
-                    : 'border-sky-200 hover:border-[#0284C7]'
+                    ? theme.catActiveCardClass
+                    : theme.catIdleCardClass
                 }`}
               >
-                <div className="aspect-[4/3] w-full overflow-hidden bg-sky-50">
+                <div className={`aspect-[4/3] w-full overflow-hidden ${theme.surfaceSoftBgClass}`}>
                   <img
                     src={catThumb}
                     alt={getCategoryName(cat, lang)}
                     loading="lazy"
                     decoding="async"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                 </div>
                 <div
                   className={`py-2 px-2 text-xs sm:text-sm font-bold truncate ${
                     active
-                      ? 'bg-gradient-to-b from-[#F5D27A] to-[#C88E1D] text-[#05293A]'
-                      : 'bg-gradient-to-b from-[#074A63] to-[#042E3F] text-white'
+                      ? theme.catActiveBarClass
+                      : theme.catIdleBarClass
                   }`}
                 >
                   {getCategoryName(cat, lang)}
@@ -801,10 +801,10 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
 
       {/* 5. Search & Full Interactive Menu Catalog */}
       <section id="coastal-menu" className="max-w-7xl mx-auto px-4 sm:px-6 mt-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-sky-200 rounded-2xl p-4 shadow-2xs">
+        <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border ${theme.surfaceBorderClass} rounded-2xl p-4 shadow-2xs`}>
           <div className="flex items-center gap-2.5">
-            <Waves className="w-5 h-5 text-[#0284C7] shrink-0" />
-            <h2 className="text-base sm:text-lg font-extrabold text-[#05384C]">
+            <Waves className="w-5 h-5 shrink-0" style={{ color: theme.secondaryHex }} />
+            <h2 className={`text-base sm:text-lg font-extrabold ${theme.primaryTextClass}`}>
               {(() => {
                 if (selectedCategory === 'all') return t.allCategories;
                 const matched = categories.find((c) => c.id === selectedCategory);
@@ -821,7 +821,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="w-full min-h-[42px] ps-10 pe-4 rounded-xl border border-sky-200 bg-[#F4FAFC] text-sm text-[#05384C] placeholder:text-slate-400 focus:outline-none focus:border-[#0284C7]"
+              className={`w-full min-h-[42px] ps-10 pe-4 rounded-xl border ${theme.surfaceBorderClass} ${theme.surfaceSoftBgClass} text-sm ${theme.primaryTextClass} placeholder:text-slate-400 focus:outline-none`}
             />
           </div>
         </div>
@@ -837,13 +837,13 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
             return (
               <article
                 key={item.id}
-                className="bg-white border-2 border-sky-100 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#0284C7]/50 hover:shadow-md transition-all"
+                className={`bg-white border-2 ${theme.surfaceBorderClass} rounded-2xl overflow-hidden flex flex-col justify-between hover:shadow-md transition-all`}
               >
                 <div>
                   <button
                     type="button"
                     onClick={() => setSelectedItem(item)}
-                    className="w-full aspect-[4/3] bg-gradient-to-br from-sky-50 to-white relative overflow-hidden block text-start cursor-pointer"
+                    className={`w-full aspect-[4/3] ${theme.surfaceSoftBgClass} relative overflow-hidden block text-start cursor-pointer`}
                   >
                     {item.imageUrl ? (
                       <img
@@ -855,7 +855,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center text-[#0B4F6C]/60 gap-2 p-4">
+                      <div className={`w-full h-full flex flex-col items-center justify-center ${theme.primaryTextClass} opacity-60 gap-2 p-4`}>
                         <Waves className="w-8 h-8" />
                         <span className="text-xs font-medium">{getItemName(item, lang)}</span>
                       </div>
@@ -875,7 +875,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                         {cat ? getCategoryName(cat, lang) : ''}
                         {item.featured ? ` · ${t.featuredLabel}` : ''}
                       </span>
-                      <span className="flex items-center gap-0.5 shrink-0 tabular-nums text-[#05384C] font-semibold">
+                      <span className={`flex items-center gap-0.5 shrink-0 tabular-nums ${theme.primaryTextClass} font-semibold`}>
                         <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                         <span>{revStats ? `${revStats.avg}` : '5.0'}</span>
                       </span>
@@ -886,7 +886,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                       onClick={() => setSelectedItem(item)}
                       className="mt-1 text-start w-full cursor-pointer"
                     >
-                      <h3 className="text-xs sm:text-sm font-bold text-[#05384C] hover:text-[#0284C7] transition-colors line-clamp-1">
+                      <h3 className={`text-xs sm:text-sm font-bold ${theme.primaryTextClass} hover:opacity-80 transition-colors line-clamp-1`}>
                         {getItemName(item, lang)}
                       </h3>
                     </button>
@@ -901,10 +901,10 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   </div>
                 </div>
 
-                {/* Coastal Dark-Teal Price + Gold Add Footer */}
-                <div className="px-2.5 sm:px-3.5 pb-3 pt-2 flex items-center justify-between gap-2 border-t border-sky-50 bg-[#F8FCFE]">
+                {/* Theme Price + Add Footer */}
+                <div className={`px-2.5 sm:px-3.5 pb-3 pt-2 flex items-center justify-between gap-2 border-t ${theme.surfaceBorderClass} ${theme.surfaceSoftBgClass}`}>
                   <div className="min-w-0">
-                    <div className="text-xs sm:text-sm font-extrabold text-[#05384C] tabular-nums truncate">
+                    <div className={`text-xs sm:text-sm font-extrabold ${theme.primaryTextClass} tabular-nums truncate`}>
                       {formatMoney(unitPrice, currency, lang)}
                     </div>
                     <div className="text-[10px] text-slate-400 tabular-nums">
@@ -920,10 +920,10 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                         ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                         : isAdded
                           ? 'bg-emerald-600 text-white'
-                          : 'bg-gradient-to-b from-[#074B63] to-[#042E3F] text-white hover:brightness-110'
+                          : `${theme.primaryBtnGradientClass} text-white hover:brightness-110`
                     }`}
                   >
-                    {isAdded ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-[#FFE59B]" />}
+                    {isAdded ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Plus className={`w-3.5 h-3.5 ${theme.accentTextClass}`} />}
                     <span className="hidden sm:inline">{isAdded ? t.addedToast : t.addToCart}</span>
                   </button>
                 </div>
@@ -937,7 +937,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
             <button
               type="button"
               onClick={() => setVisibleLimit((prev) => prev + 18)}
-              className="min-h-[44px] px-7 rounded-xl bg-gradient-to-b from-[#074B63] to-[#042E3F] border border-[#E5B84B]/70 text-white text-sm font-bold hover:brightness-110 transition-all cursor-pointer shadow"
+              className={`min-h-[44px] px-7 rounded-xl ${theme.primaryBtnGradientClass} border ${theme.menuHeaderBorderClass} text-white text-sm font-bold hover:brightness-110 transition-all cursor-pointer shadow`}
             >
               {lang === 'ar'
                 ? `عرض المزيد من الأصناف (${filteredItems.length - visibleLimit})`
@@ -952,15 +952,15 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
         <div className="hidden md:flex fixed bottom-20 end-6 z-30">
           <button
             onClick={() => setCartOpen(true)}
-            className="min-h-[48px] px-6 rounded-2xl bg-gradient-to-b from-[#074B63] to-[#042E3F] border border-[#F5D27A] text-white shadow-xl flex items-center gap-4 hover:brightness-110 transition-all cursor-pointer"
+            className={`min-h-[48px] px-6 rounded-2xl ${theme.primaryBtnGradientClass} border ${theme.menuHeaderBorderClass} text-white shadow-xl flex items-center gap-4 hover:brightness-110 transition-all cursor-pointer`}
           >
             <div className="flex items-center gap-2">
-              <ShoppingBag className="w-5 h-5 text-[#F5D27A]" />
+              <ShoppingBag className={`w-5 h-5 ${theme.accentTextClass}`} />
               <span className="text-sm font-bold">
                 {t.cartTitle} ({cartItemCount})
               </span>
             </div>
-            <span className="text-sm font-extrabold tabular-nums text-[#FFE59B]">
+            <span className={`text-sm font-extrabold tabular-nums ${theme.accentTextClass}`}>
               {formatMoney(cartCalculations.total, currency, lang)}
             </span>
           </button>
@@ -1100,9 +1100,9 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
       {cartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/55">
           <div className="w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
-            <div className="px-5 py-4 border-b border-sky-100 flex items-center justify-between bg-[#05384C] text-white">
+            <div className={`px-5 py-4 border-b ${theme.surfaceBorderClass} flex items-center justify-between ${theme.headerBgClass} text-white`}>
               <div className="flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4 text-[#F5D27A]" />
+                <ShoppingBag className={`w-4 h-4 ${theme.accentTextClass}`} />
                 <h3 className="text-base font-bold">
                   {t.cartTitle}
                   {tableNumber.trim() ? ` · ${t.roomLabel} ${tableNumber.trim()}` : ''}
@@ -1344,31 +1344,44 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
       {/* Unified Menu QR Modal for Customer */}
       {qrModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-sm bg-white rounded-3xl border-2 border-[#E5B84B] shadow-2xl overflow-hidden text-center">
-            <div className="px-5 py-4 border-b border-sky-100 flex items-center justify-between bg-[#05384C] text-white">
+          <div className={`w-full max-w-sm bg-white rounded-3xl border-2 ${theme.menuHeaderBorderClass} shadow-2xl overflow-hidden text-center`}>
+            <div className={`px-5 py-4 border-b ${theme.surfaceBorderClass} flex items-center justify-between ${theme.headerBgClass} text-white`}>
               <div className="flex items-center gap-2 text-sm font-bold">
-                <QrCode className="w-4 h-4 text-[#F5D27A]" />
+                <QrCode className={`w-4 h-4 ${theme.accentTextClass}`} />
                 <span>{t.singleQrLabel}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setQrModalOpen(false)}
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-sky-100 hover:bg-white/10 cursor-pointer"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-white/85 hover:bg-white/10 cursor-pointer"
                 aria-label={t.close}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-3.5">
               <div className="flex justify-center">
-                <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={52} />
+                <CoastalLogo
+                  palette={settings.logoPalette}
+                  logoUrl={settings.qrLogoUrl || settings.logoUrl}
+                  size={56}
+                />
               </div>
-              <div className="text-base font-bold text-[#05384C]">{settings.cafeName}</div>
-              <p className="text-xs text-slate-500">{t.singleQrSub}</p>
-              <div className="inline-flex p-4 rounded-2xl bg-[#F4FAFC] border border-sky-200">
-                <QRCodeSVG value={menuQrUrl} size={200} fgColor="#05384C" />
+              <div className="text-base font-bold" style={{ color: theme.primaryHex }}>
+                {settings.qrTitle?.trim() || settings.cafeName}
               </div>
-              <div className="text-[11px] font-mono-tabular text-[#0284C7] break-all">{menuQrUrl}</div>
+              <p className="text-xs text-slate-600">
+                {settings.qrSubtitle?.trim() || t.singleQrSub}
+              </p>
+              <div className={`inline-flex p-4 rounded-2xl ${theme.surfaceSoftBgClass} border ${theme.surfaceBorderClass}`}>
+                <QRCodeSVG value={menuQrUrl} size={200} fgColor={theme.primaryHex} />
+              </div>
+              <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: theme.accentHex }}>
+                {settings.qrHeadline?.trim() || t.qrDefaultHeadline}
+              </div>
+              <div className="text-[11px] font-mono-tabular text-slate-600 break-all">
+                {settings.qrFooterText?.trim() || menuQrUrl}
+              </div>
             </div>
           </div>
         </div>

@@ -8,6 +8,7 @@
         "cafeName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "tagline": { "type": "string", "minLength": 0, "maxLength": 160 },
         "logoPalette": { "type": "string", "enum": ["aegean", "lagoon", "abyssal", "coral_tide"] },
+        "appTheme": { "type": "string", "enum": ["coastal_gold", "emerald_marina", "sunset_amber", "midnight_velvet", "ivory_espresso", "coral_reef"] },
         "defaultCurrency": { "type": "string", "enum": ["EGP", "EUR", "USD"] },
         "rateEgpPerUsd": { "type": "number" },
         "rateEurPerUsd": { "type": "number" },
@@ -18,6 +19,13 @@
         "receiptFooter": { "type": "string", "maxLength": 200 },
         "soundAlertsEnabled": { "type": "boolean" },
         "logoUrl": { "type": "string", "maxLength": 350000 },
+        "todaysOffersTitle": { "type": "string", "maxLength": 100 },
+        "todaysOffersSubtitle": { "type": "string", "maxLength": 160 },
+        "qrLogoUrl": { "type": "string", "maxLength": 350000 },
+        "qrTitle": { "type": "string", "maxLength": 80 },
+        "qrSubtitle": { "type": "string", "maxLength": 160 },
+        "qrHeadline": { "type": "string", "maxLength": 100 },
+        "qrFooterText": { "type": "string", "maxLength": 160 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -48,7 +56,8 @@
         "nameEn": { "type": "string", "minLength": 1, "maxLength": 80 },
         "nameFr": { "type": "string", "minLength": 1, "maxLength": 80 },
         "nameDe": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "nameRu": { "type": "string", "minLength": 1, "maxLength": 80 }
+        "nameRu": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "imageUrl": { "type": "string", "maxLength": 350000 }
       },
       "required": ["slug", "iconName", "sortOrder", "nameAr", "nameEn", "nameFr", "nameDe", "nameRu"]
     },

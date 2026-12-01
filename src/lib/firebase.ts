@@ -79,6 +79,32 @@ export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
 }
 
+export async function signInWithGoogleSafe(): Promise<{
+  ok: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+}> {
+  googleProvider.setCustomParameters({ prompt: 'select_account' });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      return { ok: true };
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const message = err instanceof Error ? err.message : String(err);
+      if (code === 'auth/network-request-failed' && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+      return { ok: false, errorCode: code, errorMessage: message };
+    }
+  }
+  return { ok: false, errorCode: 'auth/network-request-failed', errorMessage: 'Network request failed' };
+}
+
 export async function signOutAdmin() {
   return signOut(auth);
 }

@@ -28,7 +28,7 @@ import {
   db,
   handleFirestoreError,
   OperationType,
-  signInWithGoogle,
+  signInWithGoogleSafe,
   signOutAdmin,
   testConnection,
 } from './lib/firebase';
@@ -70,6 +70,7 @@ import { LANGUAGE_META, TRANSLATIONS } from './i18n/translations';
 import { CoastalLogo } from './components/CoastalLogo';
 import { CustomerMenuView } from './components/CustomerMenuView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { getAppTheme } from './constants/themes';
 
 const AdminDashboardView = React.lazy(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
@@ -140,6 +141,7 @@ export default function App() {
   const [staffPermissions, setStaffPermissions] = useState<StaffPermissions | null>(null);
   const [demoRole, setDemoRole] = useState<StaffRole>('owner');
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
+  const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => safeNotificationsGranted());
 
   const isStaff = staffRole !== null;
@@ -951,31 +953,150 @@ export default function App() {
   };
 
   const handleSeedCloud = async () => {
-    if (!isOwnerOrManager) return;
+    if (!isOwnerOrManager || !auth.currentUser) return;
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'cafe_settings', 'storefront'), {
-        ...settings,
-        updatedAt: serverTimestamp(),
-      });
+      const [settingsSnap, catsSnap, itemsSnap, invSnap, dealsSnap] = await Promise.all([
+        getDoc(doc(db, 'cafe_settings', 'storefront')),
+        getDocs(query(collection(db, 'menu_categories'), where('sortOrder', '>=', 0))),
+        getDocs(query(collection(db, 'menu_items'), where('priceUsd', '>=', 0))),
+        getDocs(collection(db, 'inventory')),
+        getDocs(query(collection(db, 'deals'), where('discountPercent', '>=', 1))),
+      ]);
+
+      const existingCatIds = new Set(catsSnap.docs.map((d) => d.id));
+      const existingItemIds = new Set(itemsSnap.docs.map((d) => d.id));
+      const existingInvIds = new Set(invSnap.docs.map((d) => d.id));
+      const existingDealIds = new Set(dealsSnap.docs.map((d) => d.id));
+
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+      if (!settingsSnap.exists()) {
+        ops.push((batch) =>
+          batch.set(doc(db, 'cafe_settings', 'storefront'), {
+            cafeName: (settings.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
+            tagline: (settings.tagline || DEFAULT_SETTINGS.tagline).slice(0, 160),
+            logoPalette: settings.logoPalette || 'aegean',
+            appTheme: settings.appTheme || 'coastal_gold',
+            defaultCurrency: settings.defaultCurrency || 'EGP',
+            rateEgpPerUsd: Number(settings.rateEgpPerUsd) || 50,
+            rateEurPerUsd: Number(settings.rateEurPerUsd) || 0.9259,
+            taxPercent: Number(settings.taxPercent) || 0,
+            serviceFeePercent: Number(settings.serviceFeePercent) || 0,
+            tableCount: Number(settings.tableCount) || 20,
+            thermalWidth: settings.thermalWidth || '80mm',
+            receiptFooter: (settings.receiptFooter || DEFAULT_SETTINGS.receiptFooter).slice(0, 200),
+            soundAlertsEnabled: Boolean(settings.soundAlertsEnabled),
+            ...(settings.logoUrl ? { logoUrl: settings.logoUrl.slice(0, 350000) } : {}),
+            ...(settings.todaysOffersTitle ? { todaysOffersTitle: settings.todaysOffersTitle.slice(0, 100) } : {}),
+            ...(settings.todaysOffersSubtitle ? { todaysOffersSubtitle: settings.todaysOffersSubtitle.slice(0, 160) } : {}),
+            ...(settings.qrLogoUrl ? { qrLogoUrl: settings.qrLogoUrl.slice(0, 350000) } : {}),
+            ...(settings.qrTitle ? { qrTitle: settings.qrTitle.slice(0, 80) } : {}),
+            ...(settings.qrSubtitle ? { qrSubtitle: settings.qrSubtitle.slice(0, 160) } : {}),
+            ...(settings.qrHeadline ? { qrHeadline: settings.qrHeadline.slice(0, 100) } : {}),
+            ...(settings.qrFooterText ? { qrFooterText: settings.qrFooterText.slice(0, 160) } : {}),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
       for (const cat of INITIAL_CATEGORIES) {
-        const { id, ...rest } = cat;
-        batch.set(doc(db, 'menu_categories', id), rest);
+        if (existingCatIds.has(cat.id)) continue;
+        ops.push((batch) =>
+          batch.set(doc(db, 'menu_categories', cat.id), {
+            slug: cat.slug,
+            iconName: cat.iconName,
+            sortOrder: cat.sortOrder,
+            nameAr: cat.nameAr,
+            nameEn: cat.nameEn,
+            nameFr: cat.nameFr,
+            nameDe: cat.nameDe,
+            nameRu: cat.nameRu,
+          })
+        );
       }
+
       for (const it of INITIAL_MENU_ITEMS) {
-        const { id, ...rest } = it;
-        batch.set(doc(db, 'menu_items', id), { ...rest, updatedAt: serverTimestamp() });
+        if (existingItemIds.has(it.id)) continue;
+        ops.push((batch) =>
+          batch.set(doc(db, 'menu_items', it.id), {
+            categoryId: it.categoryId,
+            priceUsd: it.priceUsd,
+            priceEgp: it.priceEgp,
+            priceEur: it.priceEur,
+            imageUrl: it.imageUrl,
+            available: it.available,
+            featured: it.featured,
+            prepMinutes: it.prepMinutes,
+            calories: it.calories,
+            inventoryId: it.inventoryId,
+            nameAr: it.nameAr,
+            nameEn: it.nameEn,
+            nameFr: it.nameFr,
+            nameDe: it.nameDe,
+            nameRu: it.nameRu,
+            descAr: it.descAr,
+            descEn: it.descEn,
+            descFr: it.descFr,
+            descDe: it.descDe,
+            descRu: it.descRu,
+            updatedAt: serverTimestamp(),
+          })
+        );
       }
+
       for (const inv of INITIAL_INVENTORY) {
-        const { id, ...rest } = inv;
-        batch.set(doc(db, 'inventory', id), { ...rest, updatedAt: serverTimestamp() });
+        if (existingInvIds.has(inv.id)) continue;
+        ops.push((batch) =>
+          batch.set(doc(db, 'inventory', inv.id), {
+            sku: inv.sku,
+            nameAr: inv.nameAr,
+            nameEn: inv.nameEn,
+            unit: inv.unit,
+            quantity: inv.quantity,
+            minThreshold: inv.minThreshold,
+            costPerUnitUsd: inv.costPerUnitUsd,
+            supplier: inv.supplier,
+            updatedAt: serverTimestamp(),
+          })
+        );
       }
+
       for (const d of INITIAL_DEALS) {
-        const { id, ...rest } = d;
-        batch.set(doc(db, 'deals', id), { ...rest, createdAt: serverTimestamp() });
+        if (existingDealIds.has(d.id)) continue;
+        ops.push((batch) =>
+          batch.set(doc(db, 'deals', d.id), {
+            titleAr: d.titleAr,
+            titleEn: d.titleEn,
+            titleFr: d.titleFr,
+            titleDe: d.titleDe,
+            titleRu: d.titleRu,
+            messageAr: d.messageAr,
+            messageEn: d.messageEn,
+            discountPercent: d.discountPercent,
+            promoCode: d.promoCode,
+            active: d.active,
+            ...(d.validDate ? { validDate: d.validDate.slice(0, 30) } : {}),
+            createdAt: serverTimestamp(),
+          })
+        );
       }
-      await batch.commit();
-      showToast('Cloud database synced with Freshly Premier Beveridge Co catalog');
+
+      if (ops.length === 0) {
+        showToast(
+          lang === 'ar'
+            ? 'جميع البيانات والأسعار محفوظة ومزامنة بالفعل'
+            : 'All cloud catalog data & prices are already synced'
+        );
+        return;
+      }
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const chunk = ops.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((addOp) => addOp(batch));
+        await batch.commit();
+      }
+      showToast(`Cloud database synced (+${ops.length} new records, existing prices preserved)`);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'seed');
     }
@@ -1474,9 +1595,31 @@ export default function App() {
       );
       return;
     }
-    const { id, ...rest } = item;
+    const { id } = item;
     try {
-      await setDoc(doc(db, 'menu_items', id), { ...rest, updatedAt: serverTimestamp() });
+      await setDoc(doc(db, 'menu_items', id), {
+        categoryId: item.categoryId,
+        priceUsd: Number(item.priceUsd) || 0,
+        priceEgp: Number(item.priceEgp) || 0,
+        priceEur: Number(item.priceEur) || 0,
+        imageUrl: (item.imageUrl || '/freshly-images/ic_classic.webp').slice(0, 350000),
+        available: Boolean(item.available),
+        featured: Boolean(item.featured),
+        prepMinutes: Math.min(180, Math.max(1, Number(item.prepMinutes) || 5)),
+        calories: Math.min(5000, Math.max(0, Number(item.calories) || 0)),
+        inventoryId: (item.inventoryId || '').slice(0, 64),
+        nameAr: (item.nameAr || item.nameEn || 'Drink').slice(0, 100),
+        nameEn: (item.nameEn || item.nameAr || 'Drink').slice(0, 100),
+        nameFr: (item.nameFr || item.nameEn || item.nameAr || 'Boisson').slice(0, 100),
+        nameDe: (item.nameDe || item.nameEn || item.nameAr || 'Getränk').slice(0, 100),
+        nameRu: (item.nameRu || item.nameEn || item.nameAr || 'Напиток').slice(0, 100),
+        descAr: (item.descAr || '').slice(0, 300),
+        descEn: (item.descEn || '').slice(0, 300),
+        descFr: (item.descFr || '').slice(0, 300),
+        descDe: (item.descDe || '').slice(0, 300),
+        descRu: (item.descRu || '').slice(0, 300),
+        updatedAt: serverTimestamp(),
+      });
       await recordAuditLog(
         'MENU_ITEM_SAVE',
         'menu_item',
@@ -1503,6 +1646,49 @@ export default function App() {
     }
   };
 
+  const handleSaveMenuCategory = async (category: MenuCategory) => {
+    const cleanCat: MenuCategory = {
+      id: category.id,
+      slug: (category.slug || category.id).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64),
+      iconName: (category.iconName || 'Coffee').slice(0, 40),
+      sortOrder: Math.min(1000, Math.max(0, Number(category.sortOrder) || 0)),
+      nameAr: (category.nameAr || category.nameEn || 'قسم').slice(0, 80),
+      nameEn: (category.nameEn || category.nameAr || 'Section').slice(0, 80),
+      nameFr: (category.nameFr || category.nameEn || category.nameAr || 'Section').slice(0, 80),
+      nameDe: (category.nameDe || category.nameEn || category.nameAr || 'Bereich').slice(0, 80),
+      nameRu: (category.nameRu || category.nameEn || category.nameAr || 'Раздел').slice(0, 80),
+      imageUrl: (category.imageUrl || '').slice(0, 350000),
+    };
+
+    if (isDemoMode && !isStaff) {
+      setCategories((prev) => {
+        const exists = prev.some((c) => c.id === cleanCat.id);
+        return exists ? prev.map((c) => (c.id === cleanCat.id ? cleanCat : c)) : [...prev, cleanCat];
+      });
+      await recordAuditLog('MENU_CATEGORY_SAVE', 'menu_category', cleanCat.id, `Updated ${cleanCat.nameEn}`);
+      showToast(t.saveChanges);
+      return;
+    }
+
+    try {
+      await setDoc(doc(db, 'menu_categories', cleanCat.id), {
+        slug: cleanCat.slug,
+        iconName: cleanCat.iconName,
+        sortOrder: cleanCat.sortOrder,
+        nameAr: cleanCat.nameAr,
+        nameEn: cleanCat.nameEn,
+        nameFr: cleanCat.nameFr,
+        nameDe: cleanCat.nameDe,
+        nameRu: cleanCat.nameRu,
+        imageUrl: cleanCat.imageUrl || '',
+      });
+      await recordAuditLog('MENU_CATEGORY_SAVE', 'menu_category', cleanCat.id, `Updated ${cleanCat.nameEn}`);
+      showToast(t.saveChanges);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `menu_categories/${cleanCat.id}`);
+    }
+  };
+
   const handleSaveInventoryItem = async (inv: InventoryItem) => {
     if (isDemoMode && !isStaff) {
       setInventory((prev) => {
@@ -1512,9 +1698,19 @@ export default function App() {
       showToast(t.saveChanges);
       return;
     }
-    const { id, ...rest } = inv;
+    const { id } = inv;
     try {
-      await setDoc(doc(db, 'inventory', id), { ...rest, updatedAt: serverTimestamp() });
+      await setDoc(doc(db, 'inventory', id), {
+        sku: (inv.sku || 'SKU').slice(0, 40),
+        nameAr: (inv.nameAr || inv.nameEn || 'Item').slice(0, 80),
+        nameEn: (inv.nameEn || inv.nameAr || 'Item').slice(0, 80),
+        unit: (inv.unit || 'unit').slice(0, 20),
+        quantity: Math.max(0, Number(inv.quantity) || 0),
+        minThreshold: Math.max(0, Number(inv.minThreshold) || 0),
+        costPerUnitUsd: Math.max(0, Number(inv.costPerUnitUsd) || 0),
+        supplier: (inv.supplier || '').slice(0, 80),
+        updatedAt: serverTimestamp(),
+      });
       await recordAuditLog('INVENTORY_SAVE', 'inventory', id, `${inv.sku} (${inv.quantity} ${inv.unit})`);
       showToast(t.saveChanges);
     } catch (err) {
@@ -1550,13 +1746,35 @@ export default function App() {
       }
       return;
     }
-    const { id, ...rest } = deal;
+    const { id } = deal;
+    const cleanDealFields = {
+      titleAr: (deal.titleAr || deal.titleEn || 'عرض خاص').slice(0, 100),
+      titleEn: (deal.titleEn || deal.titleAr || 'Special Deal').slice(0, 100),
+      titleFr: (deal.titleFr || deal.titleEn || deal.titleAr || 'Offre spéciale').slice(0, 100),
+      titleDe: (deal.titleDe || deal.titleEn || deal.titleAr || 'Sonderangebot').slice(0, 100),
+      titleRu: (deal.titleRu || deal.titleEn || deal.titleAr || 'Спецпредложение').slice(0, 100),
+      messageAr: (deal.messageAr || deal.titleAr || 'عرض خاص').slice(0, 240),
+      messageEn: (deal.messageEn || deal.titleEn || 'Special Deal').slice(0, 240),
+      discountPercent: Math.min(90, Math.max(1, Number(deal.discountPercent) || 10)),
+      promoCode: (deal.promoCode || 'FRESHLY').slice(0, 24),
+      active: Boolean(deal.active),
+      ...(deal.validDate ? { validDate: deal.validDate.slice(0, 30) } : {}),
+    };
     try {
-      await setDoc(doc(db, 'deals', id), { ...rest, createdAt: serverTimestamp() });
+      const existingSnap = await getDoc(doc(db, 'deals', id));
+      if (existingSnap.exists()) {
+        await updateDoc(doc(db, 'deals', id), cleanDealFields);
+      } else {
+        await setDoc(doc(db, 'deals', id), {
+          ...cleanDealFields,
+          createdAt: serverTimestamp(),
+        });
+      }
       if (deal.active) {
         playOrderAlertChime('deal');
         showBackgroundNotification(deal.titleEn, deal.messageEn, `deal-${id}`);
       }
+      showToast(t.saveChanges);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `deals/${id}`);
     }
@@ -1646,20 +1864,41 @@ export default function App() {
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Service=${next.serviceFeePercent}%`
+        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'}`
       );
+      showToast(t.saveChanges);
       return;
     }
     try {
       await setDoc(doc(db, 'cafe_settings', 'storefront'), {
-        ...next,
+        cafeName: (next.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
+        tagline: (next.tagline || '').slice(0, 160),
+        logoPalette: next.logoPalette || 'aegean',
+        appTheme: next.appTheme || 'coastal_gold',
+        defaultCurrency: next.defaultCurrency || 'EGP',
+        rateEgpPerUsd: Math.max(0.01, Number(next.rateEgpPerUsd) || 50),
+        rateEurPerUsd: Math.max(0.01, Number(next.rateEurPerUsd) || 0.9259),
+        taxPercent: Math.min(50, Math.max(0, Number(next.taxPercent) || 0)),
+        serviceFeePercent: Math.min(50, Math.max(0, Number(next.serviceFeePercent) || 0)),
+        tableCount: Math.min(200, Math.max(1, Number(next.tableCount) || 20)),
+        thermalWidth: next.thermalWidth || '80mm',
+        receiptFooter: (next.receiptFooter || '').slice(0, 200),
+        soundAlertsEnabled: Boolean(next.soundAlertsEnabled),
+        logoUrl: typeof next.logoUrl === 'string' ? next.logoUrl.slice(0, 350000) : '',
+        todaysOffersTitle: typeof next.todaysOffersTitle === 'string' ? next.todaysOffersTitle.slice(0, 100) : '',
+        todaysOffersSubtitle: typeof next.todaysOffersSubtitle === 'string' ? next.todaysOffersSubtitle.slice(0, 160) : '',
+        qrLogoUrl: typeof next.qrLogoUrl === 'string' ? next.qrLogoUrl.slice(0, 350000) : '',
+        qrTitle: typeof next.qrTitle === 'string' ? next.qrTitle.slice(0, 80) : '',
+        qrSubtitle: typeof next.qrSubtitle === 'string' ? next.qrSubtitle.slice(0, 160) : '',
+        qrHeadline: typeof next.qrHeadline === 'string' ? next.qrHeadline.slice(0, 100) : '',
+        qrFooterText: typeof next.qrFooterText === 'string' ? next.qrFooterText.slice(0, 160) : '',
         updatedAt: serverTimestamp(),
       });
       await recordAuditLog(
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Service=${next.serviceFeePercent}%`
+        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'}`
       );
       showToast(t.saveChanges);
     } catch (err) {
@@ -1956,10 +2195,12 @@ export default function App() {
     { code: 'ru', shortLabel: 'RU', flag: '🇷🇺' },
   ];
 
+  const activeTheme = getAppTheme(settings.appTheme);
+
   return (
-    <div className="min-h-screen bg-[#E9F7FB] text-[#05384C] flex flex-col overflow-x-clip">
-      {/* Three-Zone Deep Ocean Top Bar */}
-      <header className="sticky top-0 z-40 bg-[#05384C] text-white border-b-2 border-[#D49B2A]/60 shadow-md">
+    <div className={`min-h-screen ${activeTheme.appBgClass} flex flex-col overflow-x-clip`}>
+      {/* Three-Zone Top Bar */}
+      <header className={`sticky top-0 z-40 ${activeTheme.headerBgClass} text-white border-b-2 ${activeTheme.headerBorderClass} shadow-md`}>
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Brand Crest & Wordmark */}
           <button
@@ -1976,26 +2217,26 @@ export default function App() {
               <div
                 className="font-pacifico text-lg sm:text-xl font-normal tracking-wide truncate"
                 style={{
-                  background: 'linear-gradient(180deg, #FFF7D1 0%, #F2C357 60%, #D49B2A 100%)',
+                  background: `linear-gradient(180deg, #FFF7D1 0%, ${activeTheme.accentLightHex} 60%, ${activeTheme.accentHex} 100%)`,
                   WebkitBackgroundClip: 'text',
                   WebkitTextFillColor: 'transparent',
                 }}
               >
                 FRESHLY
               </div>
-              <div className="text-[9px] sm:text-[10px] font-bold tracking-[0.14em] text-[#FFE59B]/90 uppercase truncate">
+              <div className={`text-[9px] sm:text-[10px] font-bold tracking-[0.14em] ${activeTheme.accentTextClass} opacity-90 uppercase truncate`}>
                 Premier Beveridge Co
               </div>
             </div>
           </button>
 
           {/* Zone 2: Customer-First Clean Navigation (Desktop) */}
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-sky-100/90">
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-white/90">
             <button
               onClick={() => navigateTo('menu')}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                 route === 'menu'
-                  ? 'border-[#F7D774] text-[#F7D774]'
+                  ? activeTheme.navActiveClass
                   : 'border-transparent hover:text-white'
               }`}
             >
@@ -2005,7 +2246,7 @@ export default function App() {
               onClick={() => navigateTo('tracker')}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                 route === 'tracker'
-                  ? 'border-[#F7D774] text-[#F7D774]'
+                  ? activeTheme.navActiveClass
                   : 'border-transparent hover:text-white'
               }`}
             >
@@ -2015,7 +2256,7 @@ export default function App() {
               onClick={() => navigateTo('support')}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                 route === 'support'
-                  ? 'border-[#F7D774] text-[#F7D774]'
+                  ? activeTheme.navActiveClass
                   : 'border-transparent hover:text-white'
               }`}
             >
@@ -2030,7 +2271,7 @@ export default function App() {
                 aria-label="Currency"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value as Currency)}
-                className="min-h-[34px] sm:min-h-[36px] px-1.5 sm:px-2.5 rounded-xl border border-[#D49B2A]/50 bg-[#084C66] text-[11px] sm:text-xs font-bold text-[#F7D774] cursor-pointer"
+                className={`min-h-[34px] sm:min-h-[36px] px-1.5 sm:px-2.5 rounded-xl border ${activeTheme.headerBorderClass} ${activeTheme.pillIdleBgClass} text-[11px] sm:text-xs font-bold ${activeTheme.accentTextClass} cursor-pointer`}
               >
                 <option value="EGP">EGP ج.م</option>
                 <option value="EUR">EUR €</option>
@@ -2038,7 +2279,7 @@ export default function App() {
               </select>
             )}
 
-            {/* Desktop 5-Language Pill Strip inspired by yacht menu header */}
+            {/* Desktop 5-Language Pill Strip */}
             <div className="hidden md:flex items-center gap-1">
               {headerLanguages.map((item) => {
                 const active = lang === item.code;
@@ -2049,8 +2290,8 @@ export default function App() {
                     onClick={() => setLang(item.code)}
                     className={`min-h-[34px] px-2.5 rounded-full text-xs font-bold border transition-all whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
                       active
-                        ? 'bg-gradient-to-b from-[#FCE588] to-[#D49B2A] text-[#05384C] border-[#FCE588] shadow-xs'
-                        : 'bg-[#084C66]/90 text-white border-sky-300/35 hover:border-[#F7D774]/70'
+                        ? `${activeTheme.pillActiveGradientClass} ${activeTheme.pillActiveTextClass} border-white/60 shadow-xs`
+                        : `${activeTheme.pillIdleBgClass} text-white ${activeTheme.pillIdleBorderClass}`
                     }`}
                   >
                     <span>{item.shortLabel}</span>
@@ -2061,8 +2302,8 @@ export default function App() {
             </div>
 
             {/* Compact Mobile Language Selector */}
-            <div className="md:hidden flex items-center gap-1 rounded-full border border-sky-300/40 bg-[#084C66] px-2 min-h-[34px]">
-              <Globe className="w-3.5 h-3.5 text-[#F7D774] shrink-0" />
+            <div className={`md:hidden flex items-center gap-1 rounded-full border ${activeTheme.pillIdleBorderClass} ${activeTheme.pillIdleBgClass} px-2 min-h-[34px]`}>
+              <Globe className={`w-3.5 h-3.5 ${activeTheme.accentTextClass} shrink-0`} />
               <select
                 aria-label="Language"
                 value={lang}
@@ -2070,7 +2311,7 @@ export default function App() {
                 className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer max-w-[68px]"
               >
                 {(Object.keys(LANGUAGE_META) as Language[]).map((code) => (
-                  <option key={code} value={code} className="bg-[#05384C] text-white">
+                  <option key={code} value={code} style={{ backgroundColor: activeTheme.primaryHex, color: '#FFFFFF' }}>
                     {LANGUAGE_META[code].native}
                   </option>
                 ))}
@@ -2087,8 +2328,8 @@ export default function App() {
               aria-label={t.navAdmin}
               className={`min-h-[34px] sm:min-h-[36px] min-w-[34px] sm:min-w-[36px] px-2.5 rounded-full border flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 route === 'admin'
-                  ? 'bg-gradient-to-b from-[#FCE588] to-[#D49B2A] border-[#FCE588] text-[#05384C]'
-                  : 'bg-[#084C66] border-[#D49B2A]/45 text-[#F7D774] hover:bg-[#0B5D7C]'
+                  ? `${activeTheme.pillActiveGradientClass} border-white/60 ${activeTheme.pillActiveTextClass}`
+                  : `${activeTheme.pillIdleBgClass} ${activeTheme.headerBorderClass} ${activeTheme.accentTextClass} hover:brightness-110`
               }`}
             >
               <Lock className="w-3.5 h-3.5" />
@@ -2163,10 +2404,41 @@ export default function App() {
               staffInvites={staffInvites}
               shifts={shifts}
               auditLogs={auditLogs}
+              authError={authErrorMsg}
               onSignIn={async () => {
-                await signInWithGoogle();
+                setAuthErrorMsg(null);
+                const res = await signInWithGoogleSafe();
+                if (!res.ok) {
+                  let msg: string;
+                  if (res.errorCode === 'auth/network-request-failed') {
+                    msg =
+                      lang === 'ar'
+                        ? 'تعذر الاتصال بخدمة تسجيل الدخول من Google (تحقق من الاتصال بالإنترنت أو عطّل مانع الإعلانات وأعد المحاولة).'
+                        : 'Could not reach Google Sign-In servers (check your internet connection or disable ad-blockers and try again).';
+                  } else if (res.errorCode === 'auth/popup-blocked') {
+                    msg =
+                      lang === 'ar'
+                        ? 'تم حظر نافذة تسجيل الدخول المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.'
+                        : 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
+                  } else if (
+                    res.errorCode === 'auth/popup-closed-by-user' ||
+                    res.errorCode === 'auth/cancelled-popup-request'
+                  ) {
+                    return;
+                  } else {
+                    msg =
+                      lang === 'ar'
+                        ? 'تعذر إتمام تسجيل الدخول عبر Google. يمكنك المحاولة مرة أخرى.'
+                        : 'Google Sign-In did not complete. Please try again.';
+                  }
+                  setAuthErrorMsg(msg);
+                  showToast(msg);
+                } else {
+                  setAuthErrorMsg(null);
+                }
               }}
               onSignOut={async () => {
+                setAuthErrorMsg(null);
                 await signOutAdmin();
                 setIsDemoMode(false);
               }}
@@ -2182,6 +2454,7 @@ export default function App() {
               onDeleteExpense={handleDeleteExpense}
               onSaveCustody={handleSaveCustody}
               onDeleteCustody={handleDeleteCustody}
+              onSaveCategory={handleSaveMenuCategory}
               onSaveMenuItem={handleSaveMenuItem}
               onDeleteMenuItem={handleDeleteMenuItem}
               onSaveInventoryItem={handleSaveInventoryItem}
@@ -2223,11 +2496,11 @@ export default function App() {
         )}
       </main>
 
-      {/* Luxury Deep-Ocean Bottom Dock (Home · My Order · Track Order · About/Support · Gold Scan QR) */}
+      {/* Luxury Bottom Dock */}
       {route !== 'admin' && (
         <nav
           aria-label="Customer Navigation"
-          className="no-print fixed bottom-0 left-0 right-0 z-40 bg-[#05384C] text-[#F7D774] border-t-2 border-[#D49B2A]/60 shadow-[0_-6px_24px_rgba(5,56,76,0.28)]"
+          className={`no-print fixed bottom-0 left-0 right-0 z-40 ${activeTheme.dockBgClass} ${activeTheme.dockTextClass} border-t-2 ${activeTheme.dockBorderClass} shadow-[0_-6px_24px_rgba(0,0,0,0.28)]`}
         >
           <div className="max-w-4xl mx-auto px-1.5 sm:px-4 h-16 grid grid-cols-[1fr_1fr_1fr_1fr_auto] items-center gap-0.5 sm:gap-2">
             <button
@@ -2237,7 +2510,7 @@ export default function App() {
                 if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold transition-colors cursor-pointer ${
-                route === 'menu' ? 'text-[#FCE588]' : 'text-sky-100/75 hover:text-[#FCE588]'
+                route === 'menu' ? activeTheme.dockTextClass : 'text-white/75 hover:text-white'
               }`}
             >
               <Home className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
@@ -2250,10 +2523,10 @@ export default function App() {
                 navigateTo('menu');
                 setOpenCartSignal((n) => n + 1);
               }}
-              className="relative min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold text-sky-100/85 hover:text-[#FCE588] border-s border-[#D49B2A]/25 transition-colors cursor-pointer"
+              className={`relative min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold text-white/85 hover:text-white border-s ${activeTheme.dockBorderClass} transition-colors cursor-pointer`}
             >
               <span className="relative inline-flex">
-                <ShoppingCart className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 text-[#F7D774]" />
+                <ShoppingCart className={`w-4 h-4 sm:w-5 sm:h-5 shrink-0 ${activeTheme.dockTextClass}`} />
                 {cartCount > 0 && (
                   <span className=" -top-1.5 -end-2.5 absolute min-w-[16px] h-[16px] px-1 rounded-full bg-[#B91C1C] text-white text-[9px] font-bold flex items-center justify-center">
                     {cartCount}
@@ -2266,8 +2539,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateTo('tracker')}
-              className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold border-s border-[#D49B2A]/25 transition-colors cursor-pointer ${
-                route === 'tracker' ? 'text-[#FCE588]' : 'text-sky-100/80 hover:text-[#FCE588]'
+              className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold border-s ${activeTheme.dockBorderClass} transition-colors cursor-pointer ${
+                route === 'tracker' ? activeTheme.dockTextClass : 'text-white/80 hover:text-white'
               }`}
             >
               <Clock className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
@@ -2277,8 +2550,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateTo('support')}
-              className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold border-s border-[#D49B2A]/25 transition-colors cursor-pointer ${
-                route === 'support' ? 'text-[#FCE588]' : 'text-sky-100/80 hover:text-[#FCE588]'
+              className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold border-s ${activeTheme.dockBorderClass} transition-colors cursor-pointer ${
+                route === 'support' ? activeTheme.dockTextClass : 'text-white/80 hover:text-white'
               }`}
             >
               <Info className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
@@ -2291,7 +2564,7 @@ export default function App() {
                 navigateTo('menu');
                 setOpenQrSignal((n) => n + 1);
               }}
-              className="shrink-0 ms-0.5 sm:ms-2 px-2.5 sm:px-4 py-2 rounded-xl bg-gradient-to-b from-[#FCE588] via-[#E8BA4A] to-[#C88E22] text-[#05384C] border border-[#FFF2B2] shadow-md hover:brightness-105 transition-all flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap cursor-pointer"
+              className={`shrink-0 ms-0.5 sm:ms-2 px-2.5 sm:px-4 py-2 rounded-xl ${activeTheme.dockQrBtnClass} border shadow-md hover:brightness-105 transition-all flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap cursor-pointer`}
             >
               <QrCode className="w-4 h-4 shrink-0" />
               <span>{t.scanQrTab}</span>

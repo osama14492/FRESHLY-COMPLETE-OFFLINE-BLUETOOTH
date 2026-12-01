@@ -21,6 +21,7 @@ import {
   LogIn,
   LogOut,
   Package,
+  Palette,
   Plus,
   Printer,
   QrCode,
@@ -32,6 +33,7 @@ import {
   Settings,
   Shield,
   ShoppingCart,
+  Sparkles,
   Tag,
   Trash2,
   TrendingDown,
@@ -43,6 +45,7 @@ import {
 } from 'lucide-react';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import {
+  AppThemeId,
   AuditLog,
   CafeOrder,
   CafeSettings,
@@ -72,13 +75,14 @@ import { convertAmount, formatMoney, getAllCurrencyEquivalents } from '../utils/
 import { CoastalLogo, LOGO_PALETTES } from './CoastalLogo';
 import { getCategoryName, getDealTitle, getItemName } from './LocalizedHelper';
 import { playOrderAlertChime } from '../utils/audioAndAlerts';
-import { ORIGINAL_QR_IMAGE_PATH, ORIGINAL_QR_URL } from '../data/seedData';
+import { CATEGORY_THUMBNAILS, ORIGINAL_QR_IMAGE_PATH, ORIGINAL_QR_URL } from '../data/seedData';
 import { PosCashierPanel } from './PosCashierPanel';
 import {
   ALL_PERMISSION_KEYS,
   getDefaultPermissionsForRole,
   resolveEffectivePermissions,
 } from '../utils/permissions';
+import { APP_THEMES, getAppTheme, getThemeDisplayName } from '../constants/themes';
 
 type AdminTab =
   | 'pos'
@@ -120,6 +124,7 @@ interface AdminDashboardViewProps {
   staffInvites: StaffInvite[];
   shifts: ShiftReport[];
   auditLogs: AuditLog[];
+  authError?: string | null;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onEnableDemo: () => void;
@@ -143,6 +148,7 @@ interface AdminDashboardViewProps {
   onDeleteExpense: (expense: ExpenseItem) => Promise<void>;
   onSaveCustody: (custody: CustodyRecord, isNew: boolean) => Promise<void>;
   onDeleteCustody: (custody: CustodyRecord) => Promise<void>;
+  onSaveCategory: (category: MenuCategory) => Promise<void>;
   onSaveMenuItem: (item: MenuItem) => Promise<void>;
   onDeleteMenuItem: (id: string) => Promise<void>;
   onSaveInventoryItem: (inv: InventoryItem) => Promise<void>;
@@ -287,6 +293,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   staffInvites,
   shifts,
   auditLogs,
+  authError,
   onSignIn,
   onSignOut,
   onEnableDemo,
@@ -301,6 +308,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onDeleteExpense,
   onSaveCustody,
   onDeleteCustody,
+  onSaveCategory,
   onSaveMenuItem,
   onDeleteMenuItem,
   onSaveInventoryItem,
@@ -324,9 +332,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [activeTab, setActiveTab] = useState<AdminTab>(staffRole === 'barista' ? 'orders' : 'pos');
   const [orderFilter, setOrderFilter] = useState<'all' | OrderStatus>('all');
   const [seeding, setSeeding] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
 
-  // Menu Editor Modal + Quick Price Modal + Filters
+  // Menu Editor Modal + Category Photos + Quick Price Modal + Filters
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [editingCategory, setEditingCategory] = useState<MenuCategory | null>(null);
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [categoryStudioOpen, setCategoryStudioOpen] = useState(true);
   const [quickPriceItem, setQuickPriceItem] = useState<MenuItem | null>(null);
   const [savingItem, setSavingItem] = useState(false);
   const [menuSearch, setMenuSearch] = useState('');
@@ -402,6 +414,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [dealValidDate, setDealValidDate] = useState(() => getTodayDateString());
   const [dealMsgAr, setDealMsgAr] = useState('');
   const [dealMsgEn, setDealMsgEn] = useState('');
+  const [editingDeal, setEditingDeal] = useState<ExclusiveDeal | null>(null);
+  const [savingDeal, setSavingDeal] = useState(false);
 
   // Backups
   const [backupLabel, setBackupLabel] = useState('');
@@ -415,6 +429,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   );
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSavedMsg, setSettingsSavedMsg] = useState(false);
+  const activeTheme = useMemo(() => getAppTheme(settingsDraft.appTheme || settings.appTheme), [settingsDraft.appTheme, settings.appTheme]);
 
   const currentStaffRecord = useMemo(
     () =>
@@ -710,17 +725,33 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 )}
               </div>
             )}
+            {authError && (
+              <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+                {authError}
+              </div>
+            )}
           </div>
 
           <div className="space-y-3 pt-2">
             <button
-              onClick={onSignIn}
-              className="w-full min-h-[48px] px-5 rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#06283D] transition-colors cursor-pointer"
+              type="button"
+              disabled={signingIn}
+              onClick={async () => {
+                if (signingIn) return;
+                setSigningIn(true);
+                try {
+                  await onSignIn();
+                } finally {
+                  setSigningIn(false);
+                }
+              }}
+              className="w-full min-h-[48px] px-5 rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#06283D] disabled:opacity-60 transition-colors cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
               <span>{t.signInGoogle}</span>
             </button>
             <button
+              type="button"
               onClick={onEnableDemo}
               className="w-full min-h-[44px] px-5 rounded-xl border border-sky-200 text-[#0B4F6C] text-sm font-medium hover:bg-sky-50 transition-colors cursor-pointer"
             >
@@ -734,46 +765,74 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const qrUrl = `${window.location.origin}/`;
 
-  const handleDownloadQrCard = () => {
+  const handleDownloadQrCard = async () => {
     const canvas = qrCanvasWrapperRef.current?.querySelector('canvas');
     if (!canvas) return;
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = 520;
-    exportCanvas.height = 680;
+    exportCanvas.height = 700;
     const ctx = exportCanvas.getContext('2d');
     if (!ctx) return;
 
-    const pal = LOGO_PALETTES[settings.logoPalette] || LOGO_PALETTES.aegean;
-    const grad = ctx.createLinearGradient(0, 0, 520, 680);
-    grad.addColorStop(0, pal.bgFrom);
-    grad.addColorStop(1, pal.bgTo);
+    const grad = ctx.createLinearGradient(0, 0, 520, 700);
+    grad.addColorStop(0, activeTheme.primaryHex);
+    grad.addColorStop(1, activeTheme.primaryDarkHex);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 520, 680);
+    ctx.fillRect(0, 0, 520, 700);
 
     // White card inner
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.roundRect(36, 36, 448, 608, 28);
+    ctx.roundRect(36, 36, 448, 628, 28);
     ctx.fill();
 
-    ctx.fillStyle = pal.bgFrom;
-    ctx.font = 'bold 26px Outfit, sans-serif';
+    const effectiveQrLogo = settingsDraft.qrLogoUrl || settingsDraft.logoUrl || '';
+    let topOffset = 104;
+    if (effectiveQrLogo.trim()) {
+      try {
+        const logoImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error('Logo load failed'));
+          img.src = effectiveQrLogo;
+        });
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(226, 56, 68, 68, 16);
+        ctx.clip();
+        ctx.drawImage(logoImg, 226, 56, 68, 68);
+        ctx.restore();
+        topOffset = 152;
+      } catch {
+        topOffset = 104;
+      }
+    }
+
+    const titleText = (settingsDraft.qrTitle || settingsDraft.cafeName || 'FRESHLY · Premier Beveridge Co').slice(0, 48);
+    const subtitleText = (settingsDraft.qrSubtitle || `${t.singleQrLabel} · ${t.noLoginBadge}`).slice(0, 72);
+    const headlineText = (settingsDraft.qrHeadline || t.qrDefaultHeadline).slice(0, 64);
+    const footerText = (settingsDraft.qrFooterText || t.qrDefaultFooter).slice(0, 80);
+
+    ctx.fillStyle = activeTheme.primaryHex;
+    ctx.font = 'bold 24px Outfit, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(settings.cafeName, 260, 102);
+    ctx.fillText(titleText, 260, topOffset);
 
     ctx.fillStyle = '#475569';
-    ctx.font = '15px sans-serif';
-    ctx.fillText(`${t.singleQrLabel} · ${t.noLoginBadge}`, 260, 134);
+    ctx.font = '14px sans-serif';
+    ctx.fillText(subtitleText, 260, topOffset + 28);
 
-    ctx.drawImage(canvas, 110, 170, 300, 300);
+    const qrTop = topOffset + 52;
+    ctx.drawImage(canvas, 120, qrTop, 280, 280);
 
-    ctx.fillStyle = pal.accentHex;
-    ctx.font = 'bold 18px sans-serif';
-    ctx.fillText('SCAN FOR 5-LANGUAGE MENU', 260, 522);
+    ctx.fillStyle = activeTheme.accentHex;
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText(headlineText, 260, qrTop + 322);
 
     ctx.fillStyle = '#64748B';
     ctx.font = '13px monospace';
-    ctx.fillText('EGP · EUR · USD  |  AR · EN · FR · DE · RU', 260, 558);
+    ctx.fillText(footerText, 260, qrTop + 356);
 
     const link = document.createElement('a');
     link.download = `Freshly_Premier_Beveridge_Co_Unified_QR.png`;
@@ -965,8 +1024,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </button>
           ) : (
             <button
-              onClick={onSignIn}
-              className="min-h-[40px] px-3.5 rounded-xl bg-[#0B4F6C] text-white text-xs font-medium flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+              type="button"
+              disabled={signingIn}
+              onClick={async () => {
+                if (signingIn) return;
+                setSigningIn(true);
+                try {
+                  await onSignIn();
+                } finally {
+                  setSigningIn(false);
+                }
+              }}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#0B4F6C] text-white text-xs font-medium flex items-center gap-1.5 hover:bg-[#06283D] disabled:opacity-60 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>{t.signInGoogle}</span>
@@ -1576,9 +1645,75 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         );
       })()}
 
-      {/* TAB 2: MENU & PHOTO STUDIO */}
+      {/* TAB 2: MENU, CATEGORY PHOTOS & PHOTO STUDIO */}
       {activeTab === 'menu' && effectivePerms.menu && (
-        <div className="space-y-4">
+        <div className="space-y-6">
+          {/* Editable Category Photos Manager */}
+          <div className="bg-white border border-sky-100 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-[#06283D] flex items-center gap-2">
+                  <ImagePlus className="w-4 h-4 text-[#0284C7]" />
+                  <span>{t.categoryPhotosTitle} ({categories.length})</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">{t.categoryPhotosSub}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCategoryStudioOpen((prev) => !prev)}
+                className="min-h-[36px] px-3.5 rounded-xl border border-sky-200 bg-sky-50 text-xs font-semibold text-[#0B4F6C] hover:bg-sky-100 cursor-pointer"
+              >
+                {categoryStudioOpen ? t.close : t.changeCategoryPhoto}
+              </button>
+            </div>
+
+            {categoryStudioOpen && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                {categories.map((cat) => {
+                  const previewImg =
+                    cat.imageUrl?.trim() ||
+                    CATEGORY_THUMBNAILS[cat.id] ||
+                    items.find((i) => i.categoryId === cat.id && i.imageUrl)?.imageUrl ||
+                    '/freshly-images/ic_classic.webp';
+                  return (
+                    <div
+                      key={cat.id}
+                      className="rounded-2xl border border-sky-100 bg-[#F8FCFE] overflow-hidden flex flex-col justify-between shadow-2xs"
+                    >
+                      <div className="aspect-[4/3] bg-sky-50 relative overflow-hidden">
+                        <img
+                          src={previewImg}
+                          alt={getCategoryName(cat, lang)}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        {cat.imageUrl?.trim() && (
+                          <span className="absolute top-1.5 end-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold">
+                            Custom
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-2.5 space-y-2">
+                        <div className="text-xs font-bold text-[#06283D] truncate text-center">
+                          {getCategoryName(cat, lang)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCategory({ ...cat })}
+                          className="w-full min-h-[34px] px-2 rounded-lg bg-[#0B4F6C] text-white text-[11px] font-semibold hover:bg-[#06283D] flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>{t.changeCategoryPhoto}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-wrap justify-between items-center gap-3">
             <h3 className="text-base font-bold text-[#06283D]">
               {t.tabMenu} ({items.length})
@@ -2303,7 +2438,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* TAB 5: UNIFIED SINGLE QR STUDIO & RECOLORED LOGO */}
+      {/* TAB 5: UNIFIED SINGLE QR STUDIO & FULL CARD CUSTOMIZATION */}
       {activeTab === 'qr' && effectivePerms.menu && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-5">
@@ -2315,28 +2450,43 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             {/* Print-ready Single Unified QR Card */}
             <div
               id="qr-card-print-area"
-              className="p-6 rounded-3xl border border-sky-200 bg-gradient-to-b from-[#06283D] to-[#0B4F6C] text-center text-white space-y-4"
+              className="p-6 rounded-3xl border border-sky-200 text-center text-white space-y-4"
+              style={{
+                background: `linear-gradient(180deg, ${activeTheme.primaryHex} 0%, ${activeTheme.primaryDarkHex} 100%)`,
+              }}
             >
               <div className="bg-white rounded-2xl p-6 text-[#06283D] space-y-3">
                 <div className="flex justify-center">
-                  <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={52} />
+                  <CoastalLogo
+                    palette={settingsDraft.logoPalette}
+                    logoUrl={settingsDraft.qrLogoUrl || settingsDraft.logoUrl}
+                    size={56}
+                  />
                 </div>
-                <div className="text-base font-bold">{settings.cafeName}</div>
-                <div className="text-xs text-slate-500">
-                  {t.singleQrLabel} · {t.noLoginBadge}
+                <div className="text-base font-bold" style={{ color: activeTheme.primaryHex }}>
+                  {settingsDraft.qrTitle?.trim() || settingsDraft.cafeName}
+                </div>
+                <div className="text-xs text-slate-600">
+                  {settingsDraft.qrSubtitle?.trim() || `${t.singleQrLabel} · ${t.noLoginBadge}`}
                 </div>
                 <div className="flex justify-center py-2">
-                  <QRCodeSVG value={qrUrl} size={185} fgColor="#06283D" />
+                  <QRCodeSVG value={qrUrl} size={185} fgColor={activeTheme.primaryHex} />
                 </div>
                 <div ref={qrCanvasWrapperRef} className="hidden">
-                  <QRCodeCanvas value={qrUrl} size={300} fgColor="#06283D" />
+                  <QRCodeCanvas value={qrUrl} size={300} fgColor={activeTheme.primaryHex} />
                 </div>
-                <div className="text-[11px] font-mono-tabular text-[#0284C7] break-all">{qrUrl}</div>
+                <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: activeTheme.accentHex }}>
+                  {settingsDraft.qrHeadline?.trim() || t.qrDefaultHeadline}
+                </div>
+                <div className="text-[11px] font-mono-tabular text-slate-600 break-all">
+                  {settingsDraft.qrFooterText?.trim() || qrUrl}
+                </div>
               </div>
             </div>
 
             <div className="flex items-center gap-3">
               <button
+                type="button"
                 onClick={handleDownloadQrCard}
                 className="flex-1 min-h-[44px] rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#06283D] cursor-pointer"
               >
@@ -2344,6 +2494,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 <span>{t.downloadQrPng}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   document.body.dataset.printTarget = 'qr';
                   window.print();
@@ -2371,183 +2522,392 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   {ORIGINAL_QR_URL}
                 </div>
                 <p className="text-[11px] text-slate-600 mt-1">
-                  All {categories.length} sections and {items.length} items with original EGP/USD/EUR pricing synced into the coastal design.
+                  All {categories.length} sections and {items.length} items with original EGP/USD/EUR pricing synced.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Complete QR Menu Preview by Section & Currency */}
-          <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
-              <h4 className="text-sm font-bold text-[#06283D]">
-                Live QR Menu Sections & Pricing ({currency})
+          {/* Right Column: Full QR Card Customizer + Complete QR Menu Preview */}
+          <div className="lg:col-span-7 space-y-6">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingSettings(true);
+                try {
+                  await onSaveSettings(settingsDraft);
+                  setSettingsSavedMsg(true);
+                  setTimeout(() => setSettingsSavedMsg(false), 3000);
+                } finally {
+                  setSavingSettings(false);
+                }
+              }}
+              className="bg-white border border-sky-100 rounded-2xl p-6 space-y-4"
+            >
+              <h4 className="text-sm font-bold text-[#06283D] flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-[#0284C7]" />
+                <span>{t.qrCustomizeTitle}</span>
               </h4>
-              <span className="text-xs text-slate-500">{items.length} Items</span>
-            </div>
-            <div className="space-y-5 max-h-[540px] overflow-y-auto pe-1">
-              {categories.map((cat) => {
-                const catItems = items.filter((it) => it.categoryId === cat.id);
-                return (
-                  <div key={cat.id} className="space-y-2">
-                    <div className="text-xs font-bold text-[#0284C7] uppercase tracking-wider">
-                      {getCategoryName(cat, lang)}
-                    </div>
-                    <div className="divide-y divide-sky-50 border border-sky-100 rounded-xl">
-                      {catItems.map((it) => (
-                        <div
-                          key={it.id}
-                          className="p-3 flex items-center justify-between gap-3 text-xs sm:text-sm"
-                        >
-                          <div className="font-medium text-[#06283D]">{getItemName(it, lang)}</div>
-                          <div className="font-mono-tabular text-[#0B4F6C] shrink-0">
-                            {it.priceEgp} EGP · €{it.priceEur.toFixed(2)} · ${it.priceUsd.toFixed(2)}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+
+              {/* QR Logo Upload */}
+              <div className="p-3.5 rounded-2xl bg-[#F4FAFC] border border-sky-100 flex flex-col sm:flex-row items-center gap-4">
+                <CoastalLogo
+                  palette={settingsDraft.logoPalette}
+                  logoUrl={settingsDraft.qrLogoUrl || settingsDraft.logoUrl}
+                  size={52}
+                />
+                <div className="flex-1 w-full space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 min-h-[36px] px-3.5 rounded-xl bg-[#0284C7] text-white text-xs font-semibold cursor-pointer hover:bg-[#0369A1]">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{t.qrLogoUploadLabel}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const dataUrl = await compressImageFileToDataUrl(file);
+                          setSettingsDraft({ ...settingsDraft, qrLogoUrl: dataUrl });
+                        }}
+                      />
+                    </label>
+                    {settingsDraft.qrLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsDraft({ ...settingsDraft, qrLogoUrl: '' })}
+                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{t.resetDefaultLogo}</span>
+                      </button>
+                    )}
                   </div>
-                );
-              })}
+                  <input
+                    type="text"
+                    placeholder="QR Logo Image URL (optional)..."
+                    value={settingsDraft.qrLogoUrl || ''}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, qrLogoUrl: e.target.value })}
+                    className="w-full min-h-[36px] px-3 rounded-lg border border-sky-200 bg-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">{t.qrTitleLabel}</label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    placeholder={settingsDraft.cafeName}
+                    value={settingsDraft.qrTitle || ''}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, qrTitle: e.target.value })}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">{t.qrSubtitleLabel}</label>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    placeholder={`${t.singleQrLabel} · ${t.noLoginBadge}`}
+                    value={settingsDraft.qrSubtitle || ''}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, qrSubtitle: e.target.value })}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">{t.qrHeadlineLabel}</label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    placeholder={t.qrDefaultHeadline}
+                    value={settingsDraft.qrHeadline || ''}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, qrHeadline: e.target.value })}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">{t.qrFooterLabel}</label>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    placeholder={t.qrDefaultFooter}
+                    value={settingsDraft.qrFooterText || ''}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, qrFooterText: e.target.value })}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="min-h-[42px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-semibold hover:bg-[#06283D] cursor-pointer flex items-center gap-2"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{t.saveQrSettings}</span>
+                </button>
+                {settingsSavedMsg && (
+                  <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
+                    <CheckCircle2 className="w-4 h-4" /> {t.saveChanges}
+                  </span>
+                )}
+              </div>
+            </form>
+
+            <div className="bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+                <h4 className="text-sm font-bold text-[#06283D]">
+                  Live QR Menu Sections & Pricing ({currency})
+                </h4>
+                <span className="text-xs text-slate-500">{items.length} Items</span>
+              </div>
+              <div className="space-y-5 max-h-[360px] overflow-y-auto pe-1">
+                {categories.map((cat) => {
+                  const catItems = items.filter((it) => it.categoryId === cat.id);
+                  return (
+                    <div key={cat.id} className="space-y-2">
+                      <div className="text-xs font-bold text-[#0284C7] uppercase tracking-wider">
+                        {getCategoryName(cat, lang)}
+                      </div>
+                      <div className="divide-y divide-sky-50 border border-sky-100 rounded-xl">
+                        {catItems.map((it) => (
+                          <div
+                            key={it.id}
+                            className="p-3 flex items-center justify-between gap-3 text-xs sm:text-sm"
+                          >
+                            <div className="font-medium text-[#06283D]">{getItemName(it, lang)}</div>
+                            <div className="font-mono-tabular text-[#0B4F6C] shrink-0">
+                              {it.priceEgp} EGP · €{it.priceEur.toFixed(2)} · ${it.priceUsd.toFixed(2)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 6: SMART EXCLUSIVE DEALS & NOTIFICATIONS */}
+      {/* TAB 6: SMART EXCLUSIVE DEALS, TODAY'S OFFERS TEXT & NOTIFICATIONS */}
       {activeTab === 'deals' && effectivePerms.deals && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="space-y-6">
+          {/* Today's Offers Banner Sentence Customizer */}
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!dealTitleEn.trim() || !dealCode.trim()) return;
-              await onSaveDeal({
-                id: `deal_${Date.now()}`,
-                titleAr: dealTitleAr.trim() || dealTitleEn.trim(),
-                titleEn: dealTitleEn.trim(),
-                titleFr: dealTitleEn.trim(),
-                titleDe: dealTitleEn.trim(),
-                titleRu: dealTitleEn.trim(),
-                messageAr: dealMsgAr.trim() || 'عرض ساحلي حصري متاح الآن!',
-                messageEn: dealMsgEn.trim() || 'Exclusive coastal offer available now!',
-                discountPercent: Number(dealDiscount),
-                promoCode: dealCode.trim().toUpperCase(),
-                validDate: dealValidDate || getTodayDateString(),
-                active: true,
-              });
-              setDealTitleAr('');
-              setDealTitleEn('');
-              setDealMsgAr('');
-              setDealMsgEn('');
+              setSavingSettings(true);
+              try {
+                await onSaveSettings(settingsDraft);
+                setSettingsSavedMsg(true);
+                setTimeout(() => setSettingsSavedMsg(false), 3000);
+              } finally {
+                setSavingSettings(false);
+              }
             }}
-            className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-4"
+            className="bg-white border border-sky-100 rounded-2xl p-5 space-y-4"
           >
-            <h3 className="text-base font-bold text-[#06283D]">{t.createDeal}</h3>
-            <input
-              type="text"
-              required
-              placeholder="Deal Title (AR)"
-              value={dealTitleAr}
-              onChange={(e) => setDealTitleAr(e.target.value)}
-              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Deal Title (EN)"
-              value={dealTitleEn}
-              onChange={(e) => setDealTitleEn(e.target.value)}
-              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <h3 className="text-sm sm:text-base font-bold text-[#06283D] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#D49B2A]" />
+              <span>{t.todaysOffersBannerConfig}</span>
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  {t.todaysOffersTitleInput}
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  placeholder={t.todaysOffersTitle}
+                  value={settingsDraft.todaysOffersTitle || ''}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, todaysOffersTitle: e.target.value })
+                  }
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs sm:text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  {t.todaysOffersSubtitleInput}
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  placeholder={t.todaysOffersSub}
+                  value={settingsDraft.todaysOffersSubtitle || ''}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, todaysOffersSubtitle: e.target.value })
+                  }
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs sm:text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] flex items-center gap-2 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{t.saveBannerText}</span>
+              </button>
+              {settingsSavedMsg && (
+                <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
+                  <CheckCircle2 className="w-4 h-4" /> {t.saveChanges}
+                </span>
+              )}
+            </div>
+          </form>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!dealTitleEn.trim() || !dealCode.trim()) return;
+                await onSaveDeal({
+                  id: `deal_${Date.now()}`,
+                  titleAr: dealTitleAr.trim() || dealTitleEn.trim(),
+                  titleEn: dealTitleEn.trim(),
+                  titleFr: dealTitleEn.trim(),
+                  titleDe: dealTitleEn.trim(),
+                  titleRu: dealTitleEn.trim(),
+                  messageAr: dealMsgAr.trim() || 'عرض ساحلي حصري متاح الآن!',
+                  messageEn: dealMsgEn.trim() || 'Exclusive coastal offer available now!',
+                  discountPercent: Number(dealDiscount),
+                  promoCode: dealCode.trim().toUpperCase(),
+                  validDate: dealValidDate || getTodayDateString(),
+                  active: true,
+                });
+                setDealTitleAr('');
+                setDealTitleEn('');
+                setDealMsgAr('');
+                setDealMsgEn('');
+              }}
+              className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-4"
+            >
+              <h3 className="text-base font-bold text-[#06283D]">{t.createDeal}</h3>
               <input
                 type="text"
                 required
-                maxLength={20}
-                placeholder="Promo Code"
-                value={dealCode}
-                onChange={(e) => setDealCode(e.target.value)}
-                className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-mono-tabular uppercase"
+                placeholder="Deal Title (AR)"
+                value={dealTitleAr}
+                onChange={(e) => setDealTitleAr(e.target.value)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
               />
               <input
-                type="number"
-                min={1}
-                max={90}
-                value={dealDiscount}
-                onChange={(e) => setDealDiscount(Number(e.target.value))}
-                className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
-              />
-              <input
-                type="date"
+                type="text"
                 required
-                aria-label={t.offerDateLabel}
-                value={dealValidDate}
-                onChange={(e) => setDealValidDate(e.target.value)}
-                className="min-h-[42px] px-2.5 rounded-xl border border-sky-200 text-xs font-mono-tabular"
+                placeholder="Deal Title (EN)"
+                value={dealTitleEn}
+                onChange={(e) => setDealTitleEn(e.target.value)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
               />
-            </div>
-            <input
-              type="text"
-              placeholder="Notification Message (AR)"
-              value={dealMsgAr}
-              onChange={(e) => setDealMsgAr(e.target.value)}
-              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Notification Message (EN)"
-              value={dealMsgEn}
-              onChange={(e) => setDealMsgEn(e.target.value)}
-              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
-            />
-            <button
-              type="submit"
-              className="w-full min-h-[44px] rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
-            >
-              {t.broadcastDeal}
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-3">
-            <h4 className="text-sm font-bold text-[#06283D]">Active & Scheduled Deals</h4>
-            {deals.map((d) => (
-              <div
-                key={d.id}
-                className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100 flex flex-wrap items-center justify-between gap-3"
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  maxLength={20}
+                  placeholder="Promo Code"
+                  value={dealCode}
+                  onChange={(e) => setDealCode(e.target.value)}
+                  className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-mono-tabular uppercase"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={dealDiscount}
+                  onChange={(e) => setDealDiscount(Number(e.target.value))}
+                  className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+                <input
+                  type="date"
+                  required
+                  aria-label={t.offerDateLabel}
+                  value={dealValidDate}
+                  onChange={(e) => setDealValidDate(e.target.value)}
+                  className="min-h-[42px] px-2.5 rounded-xl border border-sky-200 text-xs font-mono-tabular"
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Notification Message (AR)"
+                value={dealMsgAr}
+                onChange={(e) => setDealMsgAr(e.target.value)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Notification Message (EN)"
+                value={dealMsgEn}
+                onChange={(e) => setDealMsgEn(e.target.value)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+              />
+              <button
+                type="submit"
+                className="w-full min-h-[44px] rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
               >
-                <div>
-                  <div className="text-sm font-bold text-[#06283D]">{getDealTitle(d, lang)}</div>
-                  <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
-                    <span>
-                      {d.promoCode} · -{d.discountPercent}%
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-sky-200 font-mono-tabular text-[11px]">
-                      <Calendar className="w-3 h-3 text-[#0284C7]" />
-                      {d.validDate || getTodayDateString()}
-                    </span>
+                {t.broadcastDeal}
+              </button>
+            </form>
+
+            <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-3">
+              <h4 className="text-sm font-bold text-[#06283D]">Active & Scheduled Deals</h4>
+              {deals.map((d) => (
+                <div
+                  key={d.id}
+                  className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-sm font-bold text-[#06283D]">{getDealTitle(d, lang)}</div>
+                    <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
+                      <span>
+                        {d.promoCode} · -{d.discountPercent}%
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-sky-200 font-mono-tabular text-[11px]">
+                        <Calendar className="w-3 h-3 text-[#0284C7]" />
+                        {d.validDate || getTodayDateString()}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingDeal({ ...d })}
+                      className="min-h-[36px] px-3 rounded-lg border border-sky-200 bg-white text-[#0B4F6C] text-xs font-semibold hover:bg-sky-50 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>{t.editDealBtn}</span>
+                    </button>
+                    <input
+                      type="date"
+                      aria-label={t.offerDateLabel}
+                      value={d.validDate || getTodayDateString()}
+                      onChange={(e) => onSaveDeal({ ...d, validDate: e.target.value })}
+                      className="min-h-[36px] px-2.5 rounded-lg border border-sky-200 bg-white text-xs font-mono-tabular"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onSaveDeal({ ...d, active: !d.active })}
+                      className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        d.active
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {d.active ? 'Active' : 'Paused'}
+                    </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="date"
-                    aria-label={t.offerDateLabel}
-                    value={d.validDate || getTodayDateString()}
-                    onChange={(e) => onSaveDeal({ ...d, validDate: e.target.value })}
-                    className="min-h-[36px] px-2.5 rounded-lg border border-sky-200 bg-white text-xs font-mono-tabular"
-                  />
-                  <button
-                    onClick={() => onSaveDeal({ ...d, active: !d.active })}
-                    className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      d.active
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {d.active ? 'Active' : 'Paused'}
-                  </button>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -2666,6 +3026,63 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 onChange={(e) => setSettingsDraft({ ...settingsDraft, tagline: e.target.value })}
                 className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-sm"
               />
+            </div>
+          </div>
+
+          {/* App & Menu Theme Studio */}
+          <div className="p-5 rounded-2xl bg-[#F4FAFC] border border-sky-200 space-y-3">
+            <div>
+              <h4 className="text-sm font-bold text-[#06283D] flex items-center gap-2">
+                <Palette className="w-4 h-4 text-[#0284C7]" />
+                <span>{t.appThemesSectionTitle}</span>
+              </h4>
+              <p className="text-xs text-slate-500 mt-0.5">{t.appThemesSectionSub}</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {(Object.keys(APP_THEMES) as AppThemeId[]).map((themeKey) => {
+                const theme = APP_THEMES[themeKey];
+                const isSelected = (settingsDraft.appTheme || 'coastal_gold') === themeKey;
+                return (
+                  <button
+                    key={themeKey}
+                    type="button"
+                    onClick={() => setSettingsDraft({ ...settingsDraft, appTheme: themeKey })}
+                    className={`p-3.5 rounded-2xl border-2 text-start transition-all cursor-pointer flex flex-col gap-2.5 ${
+                      isSelected
+                        ? 'border-[#0284C7] bg-white ring-2 ring-[#0284C7]/25 shadow-sm'
+                        : 'border-sky-100 bg-white/85 hover:border-sky-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-6 h-6 rounded-lg border border-black/10 shadow-2xs"
+                          style={{ backgroundColor: theme.primaryHex }}
+                        />
+                        <span
+                          className="w-6 h-6 rounded-lg border border-black/10 shadow-2xs"
+                          style={{ backgroundColor: theme.accentHex }}
+                        />
+                        <span
+                          className="w-6 h-6 rounded-lg border border-slate-300 shadow-2xs"
+                          style={{ backgroundColor: theme.pageBgHex }}
+                        />
+                      </div>
+                      {isSelected && (
+                        <CheckCircle2 className="w-4 h-4 text-[#0284C7] shrink-0" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-[#06283D]">
+                        {getThemeDisplayName(theme, lang)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                        {lang === 'ar' ? theme.descAr : theme.descEn}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -4711,6 +5128,284 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <button
                 type="submit"
                 disabled={savingCustody}
+                className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {/* CATEGORY PHOTO & TITLE EDITOR MODAL */}
+      {editingCategory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingCategory(true);
+              try {
+                await onSaveCategory(editingCategory);
+                setEditingCategory(null);
+              } finally {
+                setSavingCategory(false);
+              }
+            }}
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <h3 className="text-base font-bold text-[#06283D]">
+                {t.changeCategoryPhoto} · {getCategoryName(editingCategory, lang)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingCategory(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-sky-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-sky-50 border border-sky-100">
+                <img
+                  src={
+                    editingCategory.imageUrl?.trim() ||
+                    CATEGORY_THUMBNAILS[editingCategory.id] ||
+                    '/freshly-images/ic_classic.webp'
+                  }
+                  alt={getCategoryName(editingCategory, lang)}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-2 min-h-[38px] px-3.5 rounded-xl bg-[#0284C7] text-white text-xs font-semibold cursor-pointer hover:bg-[#0369A1]">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{t.uploadPhoto}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const dataUrl = await compressImageFileToDataUrl(file);
+                      setEditingCategory({ ...editingCategory, imageUrl: dataUrl });
+                    }}
+                  />
+                </label>
+                {editingCategory.imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingCategory({ ...editingCategory, imageUrl: '' })}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{t.resetCategoryPhoto}</span>
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  Image URL
+                </label>
+                <input
+                  type="text"
+                  placeholder="https://..."
+                  value={editingCategory.imageUrl || ''}
+                  onChange={(e) =>
+                    setEditingCategory({ ...editingCategory, imageUrl: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Name (AR)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={editingCategory.nameAr}
+                    onChange={(e) =>
+                      setEditingCategory({ ...editingCategory, nameAr: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Name (EN)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={editingCategory.nameEn}
+                    onChange={(e) =>
+                      setEditingCategory({ ...editingCategory, nameEn: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingCategory(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                disabled={savingCategory}
+                className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* EDIT DEAL MODAL */}
+      {editingDeal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingDeal(true);
+              try {
+                await onSaveDeal(editingDeal);
+                setEditingDeal(null);
+              } finally {
+                setSavingDeal(false);
+              }
+            }}
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <h3 className="text-base font-bold text-[#06283D]">{t.editDealBtn}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingDeal(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-sky-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Deal Title (AR)</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={editingDeal.titleAr}
+                  onChange={(e) => setEditingDeal({ ...editingDeal, titleAr: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Deal Title (EN)</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={editingDeal.titleEn}
+                  onChange={(e) => setEditingDeal({ ...editingDeal, titleEn: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">Promo Code</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={24}
+                    value={editingDeal.promoCode}
+                    onChange={(e) =>
+                      setEditingDeal({ ...editingDeal, promoCode: e.target.value.toUpperCase() })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-mono-tabular uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">Discount %</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={90}
+                    required
+                    value={editingDeal.discountPercent}
+                    onChange={(e) =>
+                      setEditingDeal({ ...editingDeal, discountPercent: Number(e.target.value) })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">{t.offerDateLabel}</label>
+                  <input
+                    type="date"
+                    value={editingDeal.validDate || getTodayDateString()}
+                    onChange={(e) => setEditingDeal({ ...editingDeal, validDate: e.target.value })}
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-sky-200 font-mono-tabular"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Message (AR)</label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={editingDeal.messageAr}
+                  onChange={(e) => setEditingDeal({ ...editingDeal, messageAr: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Message (EN)</label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={editingDeal.messageEn}
+                  onChange={(e) => setEditingDeal({ ...editingDeal, messageEn: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 font-semibold text-[#06283D] pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingDeal.active}
+                  onChange={(e) => setEditingDeal({ ...editingDeal, active: e.target.checked })}
+                  className="w-4 h-4 accent-[#0284C7]"
+                />
+                <span>{t.accountActiveLabel}</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingDeal(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                disabled={savingDeal}
                 className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
               >
                 {t.saveChanges}

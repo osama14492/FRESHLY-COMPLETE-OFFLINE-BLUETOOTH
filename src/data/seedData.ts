@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: CafeSettings = {
   cafeName: 'FRESHLY · Premier Beveridge Co',
   tagline: 'Good Drinks... Good Mood',
   logoPalette: 'aegean',
+  appTheme: 'coastal_gold',
   defaultCurrency: 'EGP',
   rateEgpPerUsd: 50,
   rateEurPerUsd: Number((50 / 54).toFixed(4)),

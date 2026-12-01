@@ -85,13 +85,17 @@ service cloud.firestore {
         'rateEgpPerUsd', 'rateEurPerUsd', 'taxPercent', 'serviceFeePercent',
         'tableCount', 'thermalWidth', 'receiptFooter', 'soundAlertsEnabled', 'updatedAt'
       ]) && data.keys().hasOnly([
-        'cafeName', 'tagline', 'logoPalette', 'defaultCurrency',
+        'cafeName', 'tagline', 'logoPalette', 'appTheme', 'defaultCurrency',
         'rateEgpPerUsd', 'rateEurPerUsd', 'taxPercent', 'serviceFeePercent',
-        'tableCount', 'thermalWidth', 'receiptFooter', 'soundAlertsEnabled', 'logoUrl', 'updatedAt'
+        'tableCount', 'thermalWidth', 'receiptFooter', 'soundAlertsEnabled',
+        'logoUrl', 'todaysOffersTitle', 'todaysOffersSubtitle',
+        'qrLogoUrl', 'qrTitle', 'qrSubtitle', 'qrHeadline', 'qrFooterText',
+        'updatedAt'
       ])
       && data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 80
       && data.tagline is string && data.tagline.size() <= 160
       && data.logoPalette in ['aegean', 'lagoon', 'abyssal', 'coral_tide']
+      && (!('appTheme' in data) || data.appTheme in ['coastal_gold', 'emerald_marina', 'sunset_amber', 'midnight_velvet', 'ivory_espresso', 'coral_reef'])
       && data.defaultCurrency in ['EGP', 'EUR', 'USD']
       && data.rateEgpPerUsd is number && data.rateEgpPerUsd > 0 && data.rateEgpPerUsd <= 10000
       && data.rateEurPerUsd is number && data.rateEurPerUsd > 0 && data.rateEurPerUsd <= 100
@@ -102,6 +106,13 @@ service cloud.firestore {
       && data.receiptFooter is string && data.receiptFooter.size() <= 200
       && data.soundAlertsEnabled is bool
       && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 350000))
+      && (!('todaysOffersTitle' in data) || (data.todaysOffersTitle is string && data.todaysOffersTitle.size() <= 100))
+      && (!('todaysOffersSubtitle' in data) || (data.todaysOffersSubtitle is string && data.todaysOffersSubtitle.size() <= 160))
+      && (!('qrLogoUrl' in data) || (data.qrLogoUrl is string && data.qrLogoUrl.size() <= 350000))
+      && (!('qrTitle' in data) || (data.qrTitle is string && data.qrTitle.size() <= 80))
+      && (!('qrSubtitle' in data) || (data.qrSubtitle is string && data.qrSubtitle.size() <= 160))
+      && (!('qrHeadline' in data) || (data.qrHeadline is string && data.qrHeadline.size() <= 100))
+      && (!('qrFooterText' in data) || (data.qrFooterText is string && data.qrFooterText.size() <= 160))
       && data.updatedAt is timestamp;
     }
 
@@ -109,7 +120,7 @@ service cloud.firestore {
       return data.keys().hasAll([
         'slug', 'iconName', 'sortOrder', 'nameAr', 'nameEn', 'nameFr', 'nameDe', 'nameRu'
       ]) && data.keys().hasOnly([
-        'slug', 'iconName', 'sortOrder', 'nameAr', 'nameEn', 'nameFr', 'nameDe', 'nameRu'
+        'slug', 'iconName', 'sortOrder', 'nameAr', 'nameEn', 'nameFr', 'nameDe', 'nameRu', 'imageUrl'
       ])
       && isValidId(data.slug) && data.slug.size() <= 64
       && data.iconName is string && data.iconName.size() >= 1 && data.iconName.size() <= 40
@@ -118,7 +129,8 @@ service cloud.firestore {
       && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 80
       && data.nameFr is string && data.nameFr.size() >= 1 && data.nameFr.size() <= 80
       && data.nameDe is string && data.nameDe.size() >= 1 && data.nameDe.size() <= 80
-      && data.nameRu is string && data.nameRu.size() >= 1 && data.nameRu.size() <= 80;
+      && data.nameRu is string && data.nameRu.size() >= 1 && data.nameRu.size() <= 80
+      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 350000));
     }
 
     function isValidMenuItem(data) {
@@ -403,10 +415,10 @@ service cloud.firestore {
 
     match /menu_categories/{categoryId} {
       allow get: if isValidId(categoryId);
-      allow list: if resource.data.sortOrder >= 0;
-      allow create: if isAdmin() && isValidId(categoryId) && isValidMenuCategory(incoming());
-      allow update: if isAdmin() && isValidId(categoryId) && isValidMenuCategory(incoming());
-      allow delete: if isAdmin() && isValidId(categoryId);
+      allow list: if isStaff() || resource.data.sortOrder >= 0;
+      allow create: if (isAdmin() || hasPerm('menu')) && isValidId(categoryId) && isValidMenuCategory(incoming());
+      allow update: if (isAdmin() || hasPerm('menu')) && isValidId(categoryId) && isValidMenuCategory(incoming());
+      allow delete: if (isAdmin() || hasPerm('menu')) && isValidId(categoryId);
     }
 
     match /menu_items/{itemId} {
