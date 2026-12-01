@@ -55,7 +55,8 @@ jobs:
           cp public/pwa-maskable-512x512.png assets/icon-foreground.png
           cp public/pwa-512x512.png assets/splash.png
           cp public/pwa-512x512.png assets/splash-dark.png
-          npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D' || true
+          node -e "import('sharp').catch(()=>import('./node_modules/@capacitor/assets/node_modules/sharp/lib/index.js')).then(({default:s})=>s({create:{width:1024,height:1024,channels:4,background:'#042433'}}).png().toFile('assets/icon-background.png'))"
+          npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D'
           npx cap sync android
 
       - name: Set auto-incrementing versionCode and versionName for seamless updates
