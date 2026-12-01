@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Download, Headphones, LifeBuoy, Send, Smartphone, Wifi } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Download, Headphones, LifeBuoy, Send, Smartphone, Wifi } from 'lucide-react';
 import { Language, SupportTicket } from '../types/cafe';
 import { TRANSLATIONS } from '../i18n/translations';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -17,6 +17,81 @@ interface SupportAndMobileViewProps {
   onResolveTicket?: (id: string) => Promise<void>;
 }
 
+const GITHUB_APK_WORKFLOW_YAML = `name: Build Updatable Android APK (FRESHLY)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'App Version Name (e.g. 1.0)'
+        required: false
+        default: '1.0'
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: freshly-debug-keystore-v1
+      - name: Build Web Bundle
+        run: |
+          npm ci || npm install
+          npm run build
+      - name: Setup Capacitor & Icons
+        run: |
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          mkdir -p assets
+          cp public/pwa-512x512.png assets/icon-only.png
+          cp public/pwa-maskable-512x512.png assets/icon-foreground.png
+          cp public/pwa-512x512.png assets/splash.png
+          cp public/pwa-512x512.png assets/splash-dark.png
+          npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D' || true
+          npx cap sync android
+      - name: Increment Version
+        env:
+          RUN_NUM: \${{ github.run_number }}
+          VER_NAME: \${{ github.event.inputs.version_name || '1.0' }}
+        run: |
+          sed -i -E "s/versionCode [0-9]+/versionCode \${RUN_NUM}/" android/app/build.gradle
+          sed -i -E "s/versionName \"[^\"]+\"/versionName \"\${VER_NAME}.\${RUN_NUM}\"/" android/app/build.gradle
+      - name: Build APK
+        env:
+          RUN_NUM: \${{ github.run_number }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v\${RUN_NUM}-debug.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FRESHLY-Android-APK-v\${{ github.run_number }}
+          path: FRESHLY-v*.apk
+      - name: Publish Release APK
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          RUN_NUM: \${{ github.run_number }}
+        run: |
+          gh release create "v1.0.\${RUN_NUM}" "FRESHLY-v\${RUN_NUM}-debug.apk" --title "FRESHLY v1.0.\${RUN_NUM}" --latest || true
+`;
+
 export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
   lang,
   tickets,
@@ -30,6 +105,8 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
   const [priority, setPriority] = useState<'normal' | 'urgent'>('normal');
   const [sending, setSending] = useState(false);
   const [sentDone, setSentDone] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedWorkflow, setCopiedWorkflow] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,28 +129,29 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
   };
 
   const handleDownloadApkBundle = () => {
-    const origin = window.location.origin;
-    const twaManifest = {
+    const apkConfig = {
       packageId: 'com.freshly.beveridge',
-      host: window.location.host,
-      name: 'FRESHLY · Premier Beveridge Co',
-      launcherName: 'FRESHLY',
-      display: 'standalone',
-      themeColor: '#06283D',
-      backgroundColor: '#F4FAFC',
-      startUrl: '/',
-      iconUrl: `${origin}/pwa-512x512.png`,
-      maskableIconUrl: `${origin}/pwa-maskable-512x512.png`,
-      webManifestUrl: `${origin}/manifest.webmanifest`,
-      enableNotifications: true,
+      appName: 'FRESHLY',
+      fullBrandName: 'FRESHLY · Premier Beveridge Co',
+      webDir: 'dist',
+      bundledAllInOne: true,
+      updatableInPlace: true,
+      updateRequirement: 'Keep identical packageId (com.freshly.beveridge), same signing keystore, and increment versionCode on every build',
+      workflowFile: '.github/workflows/build-android-apk.yml',
+      icons: {
+        icon512: '/pwa-512x512.png',
+        maskable512: '/pwa-maskable-512x512.png',
+        icon192: '/pwa-192x192.png',
+        appleTouch: '/apple-touch-icon.png',
+      },
       appVersionName: '1.0.0',
       appVersionCode: 1,
     };
-    const blob = new Blob([JSON.stringify(twaManifest, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(apkConfig, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'twa-manifest.json';
+    a.download = 'freshly-apk-config.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -169,15 +247,19 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
 
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
-              <span className="font-medium text-[#06283D]">Web App Manifest + Icons (192/512)</span>
+              <span className="font-medium text-[#06283D]">Package ID (Updatable APK)</span>
+              <span className="font-mono-tabular text-[#0B4F6C] font-semibold">com.freshly.beveridge</span>
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
+              <span className="font-medium text-[#06283D]">Web App Manifest + Icons + Favicon</span>
               <span className="text-emerald-700 font-semibold">Ready</span>
             </div>
             <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
-              <span className="font-medium text-[#06283D]">Capacitor + TWA AssetLinks</span>
+              <span className="font-medium text-[#06283D]">Capacitor + GitHub APK Action</span>
               <span className="text-emerald-700 font-semibold">Configured</span>
             </div>
             <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
-              <span className="font-medium text-[#06283D]">Service Worker & Offline Cache</span>
+              <span className="font-medium text-[#06283D]">Service Worker & Auto-Update</span>
               <span className="text-emerald-700 font-semibold">{hasSW ? 'Active' : 'Supported'}</span>
             </div>
           </div>
@@ -187,30 +269,73 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
               <Wifi className="w-3.5 h-3.5 text-[#0284C7]" />
               <span>
                 {lang === 'ar'
-                  ? 'تثبيت التطبيق على أندرويد وآيفون + تجهيز APK'
-                  : 'Install on Android / iOS & Build Signed APK'}
+                  ? 'تثبيت وتحديث تطبيق أندرويد (APK مستقل بالكامل)'
+                  : 'Install & Update Standalone Android APK'}
               </span>
             </div>
             <p className="leading-relaxed">
               {lang === 'ar'
-                ? '1) للتثبيت المباشر على الموبايل: افتح رابط التطبيق المشترك في متصفح Chrome أو Safari خارج نافذة المعاينة، ثم اضغط زر "تثبيت التطبيق" أو اختر "الإضافة إلى الشاشة الرئيسية / Install App" من قائمة المتصفح.'
-                : '1) Direct Mobile Install: Open the Shared App URL in Chrome (Android) or Safari (iOS) outside the preview frame and tap "Install App" or "Add to Home Screen".'}
+                ? '1) التثبيت الفوري على الموبايل (بدون انتظار): افتح التطبيق في متصفح Chrome على الهاتف واضغط زر "تثبيت التطبيق" أو اختر "إضافة إلى الشاشة الرئيسية" ليتثبت كتطبيق أندرويد يتحدث تلقائياً.'
+                : '1) Instant Mobile Install: Open this app in Chrome on Android and tap "Install App" (or "Add to Home Screen") for an auto-updating native-like app.'}
             </p>
             <p className="leading-relaxed">
               {lang === 'ar'
-                ? '2) لتوليد ملف .apk رسمي لأندرويد: نزّل ملف twa-manifest.json بالأسفل أو استخدم إعدادات Capacitor / Bubblewrap:'
-                : '2) To compile a signed Android .apk via Bubblewrap TWA or Capacitor:'}
+                ? '2) ملف APK مجمّع في ملف واحد وقابل للتحديث: تم تجهيز المشروع بـ Capacitor + GitHub Actions (build-android-apk.yml) لتجميع كل ملفات الموقع والصور داخل ملف APK واحد بالهوية (com.freshly.beveridge) وبنفس التوقيع بحيث يثبّت التحديث الجديد فوق القديم دون فقدان البيانات.'
+                : '2) All-in-One Updatable .apk: Configured with Capacitor + GitHub Actions (build-android-apk.yml) bundling all dist/ assets inside a single com.freshly.beveridge APK with preserved signing key and incrementing versionCode.'}
             </p>
-            <code
-              dir="ltr"
-              className="block text-left p-2.5 rounded-lg bg-[#06283D] text-sky-100 font-mono-tabular text-[11px] overflow-x-auto max-w-full break-all"
-            >
-              npx @bubblewrap/cli init --manifest={window.location.origin}/manifest.webmanifest && npx @bubblewrap/cli build
-            </code>
+            <p className="leading-relaxed text-amber-800 bg-amber-50/90 border border-amber-200 rounded-lg p-2.5">
+              {lang === 'ar'
+                ? 'ملاحظة مهمة حول PWABuilder: موقع PWABuilder لا يستطيع سحب روابط المعاينة المؤقتة (ais-pre-*.run.app) ويعطي خطأ 403/400 بسبب حماية الخادم، لذلك يُفضّل استخدام ملف الـ APK المجمّع عبر GitHub Actions أو التثبيت المباشر من Chrome (أو النشر على Firebase Hosting أولاً).'
+                : 'Note about PWABuilder: AI Studio preview URLs (ais-pre-*.run.app) block automated external scrapers with 403/400 errors. Use the bundled Capacitor GitHub Actions APK or direct Chrome Install (or deploy to Firebase Hosting if using PWABuilder).'}
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <code
+                dir="ltr"
+                className="flex-1 text-left px-2.5 py-2 rounded-lg bg-[#06283D] text-sky-100 font-mono-tabular text-[11px] truncate"
+              >
+                {typeof window !== 'undefined' ? window.location.origin : ''}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                    navigator.clipboard.writeText(window.location.origin);
+                    setCopiedUrl(true);
+                    setTimeout(() => setCopiedUrl(false), 2000);
+                  }
+                }}
+                className="min-h-[34px] px-3 rounded-lg bg-[#0B4F6C] text-white text-[11px] font-semibold flex items-center gap-1 hover:bg-[#06283D] cursor-pointer shrink-0"
+              >
+                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedUrl ? 'OK' : lang === 'ar' ? 'نسخ الرابط' : 'Copy URL'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <PWAInstallButton lang={lang} />
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                  navigator.clipboard.writeText(GITHUB_APK_WORKFLOW_YAML);
+                  setCopiedWorkflow(true);
+                  setTimeout(() => setCopiedWorkflow(false), 2500);
+                }
+              }}
+              className="min-h-[40px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+            >
+              {copiedWorkflow ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>
+                {copiedWorkflow
+                  ? lang === 'ar'
+                    ? 'تم نسخ كود GitHub Action!'
+                    : 'Workflow YAML Copied!'
+                  : lang === 'ar'
+                  ? 'نسخ كود بناء APK على GitHub'
+                  : 'Copy GitHub APK Workflow'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={handleDownloadApkBundle}

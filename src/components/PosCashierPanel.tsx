@@ -60,6 +60,11 @@ interface PosCashierPanelProps {
   }) => Promise<CafeOrder | null>;
   onOpenReceipt: (order: CafeOrder) => void;
   onNavigateTab: (tab: 'orders' | 'analytics' | 'settings') => void;
+  allowedTabs?: {
+    orders?: boolean;
+    analytics?: boolean;
+    settings?: boolean;
+  };
   onBackToMenu: () => void;
   onSignOut: () => void;
 }
@@ -75,6 +80,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
   onCompleteOrder,
   onOpenReceipt,
   onNavigateTab,
+  allowedTabs,
   onBackToMenu,
   onSignOut,
 }) => {
@@ -311,14 +317,16 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
               <div className="text-[11px] font-semibold">{dateText}</div>
               <div className="text-xs font-extrabold tabular-nums text-[#FCE588]">{timeText}</div>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('settings')}
-              title={t.tabSettings}
-              className="min-h-[38px] min-w-[38px] rounded-xl bg-[#05384C]/90 border border-sky-200/40 text-white flex items-center justify-center hover:bg-[#084C66] cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
+            {allowedTabs?.settings !== false && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('settings')}
+                title={t.tabSettings}
+                className="min-h-[38px] min-w-[38px] rounded-xl bg-[#05384C]/90 border border-sky-200/40 text-white flex items-center justify-center hover:bg-[#084C66] cursor-pointer"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onSignOut}
@@ -664,32 +672,38 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             <span>{t.posHome}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onNavigateTab('orders')}
-            className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
-          >
-            <ClipboardList className="w-4 h-4 text-[#FCE588]" />
-            <span>{t.tabOrders.split(' ')[0]}</span>
-          </button>
+          {allowedTabs?.orders !== false && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('orders')}
+              className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+            >
+              <ClipboardList className="w-4 h-4 text-[#FCE588]" />
+              <span>{t.tabOrders.split(' ')[0]}</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => onNavigateTab('analytics')}
-            className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
-          >
-            <BarChart3 className="w-4 h-4 text-[#FCE588]" />
-            <span>{t.tabAnalytics.split(' ')[0]}</span>
-          </button>
+          {allowedTabs?.analytics !== false && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('analytics')}
+              className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+            >
+              <BarChart3 className="w-4 h-4 text-[#FCE588]" />
+              <span>{t.tabAnalytics.split(' ')[0]}</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => onNavigateTab('settings')}
-            className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
-          >
-            <Settings className="w-4 h-4 text-[#FCE588]" />
-            <span>{t.tabSettings.split(' ')[0]}</span>
-          </button>
+          {allowedTabs?.settings !== false && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('settings')}
+              className="min-h-[48px] px-3 rounded-xl bg-gradient-to-b from-[#0B5D7A] to-[#05384C] text-white border border-sky-300/40 text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer"
+            >
+              <Settings className="w-4 h-4 text-[#FCE588]" />
+              <span>{t.tabSettings.split(' ')[0]}</span>
+            </button>
+          )}
 
           <button
             type="button"

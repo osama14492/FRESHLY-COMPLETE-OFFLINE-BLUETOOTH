@@ -1,6 +1,6 @@
 {
   "appId": "com.freshly.beveridge",
-  "appName": "FRESHLY · Premier Beveridge Co",
+  "appName": "FRESHLY",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

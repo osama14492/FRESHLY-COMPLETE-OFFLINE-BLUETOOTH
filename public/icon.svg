@@ -1,16 +1,41 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="seaGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#06283D"/>
-      <stop offset="55%" stop-color="#0B4F6C"/>
-      <stop offset="100%" stop-color="#0EA5E9"/>
+    <linearGradient id="oceanBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#042433"/>
+      <stop offset="55%" stop-color="#06384C"/>
+      <stop offset="100%" stop-color="#0B5D7C"/>
+    </linearGradient>
+    <linearGradient id="goldMain" x1="120" y1="70" x2="392" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF7D1"/>
+      <stop offset="45%" stop-color="#F2C357"/>
+      <stop offset="100%" stop-color="#B87A14"/>
+    </linearGradient>
+    <linearGradient id="goldSoft" x1="80" y1="360" x2="432" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCE588"/>
+      <stop offset="100%" stop-color="#D49B2A"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#seaGrad)"/>
-  <path d="M96 346C140 318 186 318 230 346C274 374 320 374 364 346C384 333 402 327 416 327" stroke="#E0F2FE" stroke-width="24" stroke-linecap="round"/>
-  <path d="M96 396C140 368 186 368 230 396C274 424 320 424 364 396C384 383 402 377 416 377" stroke="#7DD3FC" stroke-width="18" stroke-linecap="round"/>
-  <path d="M168 164H324V242C324 285.078 289.078 320 246 320C202.922 320 168 285.078 168 242V164Z" fill="#FFFFFF"/>
-  <path d="M324 184H344C361.673 184 376 198.327 376 216C376 233.673 361.673 248 344 248H324" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round"/>
-  <path d="M214 116C214 102 228 96 228 82" stroke="#BAE6FD" stroke-width="16" stroke-linecap="round"/>
-  <path d="M256 122C256 104 274 96 274 78" stroke="#BAE6FD" stroke-width="16" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="112" fill="url(#oceanBg)"/>
+  <rect x="18" y="18" width="476" height="476" rx="98" stroke="url(#goldMain)" stroke-width="6" stroke-opacity="0.65"/>
+
+  <!-- Straw -->
+  <path d="M298 66L278 140" stroke="url(#goldMain)" stroke-width="20" stroke-linecap="round"/>
+  <path d="M298 66L340 52" stroke="url(#goldMain)" stroke-width="20" stroke-linecap="round"/>
+
+  <!-- Lid -->
+  <rect x="148" y="136" width="216" height="32" rx="16" fill="#05384C" stroke="url(#goldMain)" stroke-width="14"/>
+
+  <!-- Takeaway Cup Body -->
+  <path d="M168 168H344L314 358C311 378 294 392 274 392H238C218 392 201 378 198 358L168 168Z" fill="#05384C" stroke="url(#goldMain)" stroke-width="16" stroke-linejoin="round"/>
+
+  <!-- Golden Juice Fill Wave -->
+  <path d="M186 242C214 226 246 254 276 240C298 230 314 226 328 234L306 354C304 368 292 378 276 378H236C220 378 208 368 206 354L186 242Z" fill="url(#goldMain)"/>
+
+  <!-- Fresh Leaf Accent -->
+  <path d="M256 276C236 276 222 292 224 312C244 314 260 298 256 276Z" fill="#05384C"/>
+  <path d="M262 280C282 276 296 290 294 310C274 312 260 298 262 280Z" fill="#05384C"/>
+
+  <!-- Coastal Waves Beneath Cup -->
+  <path d="M96 426C144 400 192 400 240 426C288 452 336 452 384 426C398 418 410 415 420 415" stroke="url(#goldSoft)" stroke-width="14" stroke-linecap="round"/>
+  <path d="M116 462C158 440 200 440 242 462C284 484 326 484 368 462C380 455 390 452 398 452" stroke="#7DD3FC" stroke-width="10" stroke-linecap="round" stroke-opacity="0.85"/>
 </svg>

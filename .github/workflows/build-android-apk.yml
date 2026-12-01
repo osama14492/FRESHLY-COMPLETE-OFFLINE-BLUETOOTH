@@ -1,0 +1,110 @@
+name: Build Updatable Android APK (FRESHLY)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'App Version Name (e.g. 1.0)'
+        required: false
+        default: '1.0'
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Android Debug Keystore for Consistent In-Place Updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: freshly-debug-keystore-v1
+
+      - name: Install dependencies and build single web bundle
+        run: |
+          npm ci || npm install
+          npm run build
+
+      - name: Initialize Capacitor Android project & Native Brand Icons
+        run: |
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          mkdir -p assets
+          cp public/pwa-512x512.png assets/icon-only.png
+          cp public/pwa-maskable-512x512.png assets/icon-foreground.png
+          cp public/pwa-512x512.png assets/splash.png
+          cp public/pwa-512x512.png assets/splash-dark.png
+          npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D' || true
+          npx cap sync android
+
+      - name: Set auto-incrementing versionCode and versionName for seamless updates
+        env:
+          RUN_NUM: ${{ github.run_number }}
+          VER_NAME: ${{ github.event.inputs.version_name || '1.0' }}
+        run: |
+          BUILD_GRADLE="android/app/build.gradle"
+          if [ -f "$BUILD_GRADLE" ]; then
+            sed -i -E "s/versionCode [0-9]+/versionCode ${RUN_NUM}/" "$BUILD_GRADLE"
+            sed -i -E "s/versionName \"[^\"]+\"/versionName \"${VER_NAME}.${RUN_NUM}\"/" "$BUILD_GRADLE"
+          fi
+
+      - name: Build & Sign Single Self-Contained Updatable APK
+        env:
+          KEYSTORE_B64: ${{ secrets.FRESHLY_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.FRESHLY_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.FRESHLY_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.FRESHLY_KEY_PASS }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > app/freshly-release.jks
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/freshly-release.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+              -Pandroid.injected.signing.key.alias="${KEY_ALIAS:-freshly}" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS"
+            cp app/build/outputs/apk/release/app-release.apk "../FRESHLY-v${RUN_NUM}-release.apk"
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v${RUN_NUM}-debug.apk"
+          fi
+
+      - name: Upload Updatable APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FRESHLY-Android-APK-v${{ github.run_number }}
+          path: FRESHLY-v*.apk
+          retention-days: 90
+
+      - name: Publish Direct Download APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          APK_FILE=$(ls FRESHLY-v*.apk | head -n 1)
+          gh release create "v1.0.${RUN_NUM}" "$APK_FILE" \
+            --title "FRESHLY v1.0.${RUN_NUM}" \
+            --notes "Standalone updatable Android APK (versionCode ${RUN_NUM}). Install directly over previous version." \
+            --latest || true

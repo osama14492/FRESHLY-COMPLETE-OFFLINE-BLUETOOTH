@@ -45,7 +45,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'sw-notifications.js'],
+        includeAssets: ['favicon.ico', 'icon.svg', 'apple-touch-icon.png', 'sw-notifications.js'],
         manifest: pwaManifest,
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

@@ -215,18 +215,44 @@ function compressImageFileToDataUrl(file: File): Promise<string> {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxDim = 720;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const isTransparentSource =
+          file.type === 'image/png' || file.type === 'image/webp' || file.type === 'image/svg+xml';
+        const maxLength = 320000;
+        const dimensions = [720, 560, 420, 320];
+        const qualities = [0.82, 0.7, 0.56, 0.44];
         const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           reject(new Error('Canvas unavailable'));
           return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.78));
+
+        let best = '';
+        for (const maxDim of dimensions) {
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          if (isTransparentSource) {
+            const webpData = canvas.toDataURL('image/webp', 0.8);
+            if (webpData.length <= maxLength && webpData.startsWith('data:image/webp')) {
+              resolve(webpData);
+              return;
+            }
+          }
+
+          for (const q of qualities) {
+            const dataUrl = canvas.toDataURL('image/jpeg', q);
+            best = dataUrl;
+            if (dataUrl.length <= maxLength) {
+              resolve(dataUrl);
+              return;
+            }
+          }
+        }
+        resolve(best);
       };
       img.onerror = () => reject(new Error('Invalid image'));
       img.src = String(reader.result);
@@ -972,7 +998,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       </div>
 
       {/* TAB 0: POS CASHIER WORKSPACE */}
-      {activeTab === 'pos' && canEditInvoices && (
+      {activeTab === 'pos' && effectivePerms.pos && (
         <PosCashierPanel
           lang={lang}
           currency={currency}
@@ -984,13 +1010,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           onCompleteOrder={onSavePosOrder}
           onOpenReceipt={onOpenReceipt}
           onNavigateTab={(tb) => setActiveTab(tb)}
+          allowedTabs={{
+            orders: effectivePerms.orders,
+            analytics: effectivePerms.analytics,
+            settings: effectivePerms.settings,
+          }}
           onBackToMenu={onBackToMenu}
           onSignOut={onSignOut}
         />
       )}
 
       {/* TAB 1: ORDERS & KITCHEN POS + PAST SALES CRUD */}
-      {activeTab === 'orders' && (
+      {activeTab === 'orders' && effectivePerms.orders && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -1195,7 +1226,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB: OPERATING EXPENSES MANAGEMENT */}
-      {activeTab === 'expenses' && canEditInvoices && (() => {
+      {activeTab === 'expenses' && effectivePerms.expenses && (() => {
         const expCatLabels: Record<ExpenseItem['category'], string> = {
           ingredients: t.catIngredients,
           utilities: t.catUtilities,
@@ -1546,7 +1577,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       })()}
 
       {/* TAB 2: MENU & PHOTO STUDIO */}
-      {activeTab === 'menu' && (
+      {activeTab === 'menu' && effectivePerms.menu && (
         <div className="space-y-4">
           <div className="flex flex-wrap justify-between items-center gap-3">
             <h3 className="text-base font-bold text-[#06283D]">
@@ -1656,7 +1687,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 3: SMART INVENTORY & DRINK COSTING */}
-      {activeTab === 'inventory' && (
+      {activeTab === 'inventory' && effectivePerms.inventory && (
         <div className="space-y-6">
           {canManageCatalog && (
             <div className="bg-white border border-sky-100 rounded-2xl p-5">
@@ -1866,7 +1897,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 4: SALES REPORTS & FX ANALYTICS */}
-      {activeTab === 'analytics' && (
+      {activeTab === 'analytics' && effectivePerms.analytics && (
         <div className="space-y-6">
           {/* Controls Bar: Period Filters, Currency Conversion, Inline FX Rate Editor, Save & Print */}
           <div className="no-print bg-white border border-sky-100 rounded-2xl p-5 space-y-4">
@@ -2273,7 +2304,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 5: UNIFIED SINGLE QR STUDIO & RECOLORED LOGO */}
-      {activeTab === 'qr' && (
+      {activeTab === 'qr' && effectivePerms.menu && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-5">
             <div>
@@ -2384,7 +2415,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 6: SMART EXCLUSIVE DEALS & NOTIFICATIONS */}
-      {activeTab === 'deals' && (
+      {activeTab === 'deals' && effectivePerms.deals && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form
             onSubmit={async (e) => {
@@ -2428,7 +2459,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               onChange={(e) => setDealTitleEn(e.target.value)}
               className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
             />
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <input
                 type="text"
                 required
@@ -2522,7 +2553,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 7: CLOUD BACKUPS */}
-      {activeTab === 'backups' && (
+      {activeTab === 'backups' && effectivePerms.backups && (
         <div className="space-y-5">
           <div className="bg-white border border-sky-100 rounded-2xl p-6 flex flex-wrap items-center gap-3">
             <input
@@ -2557,7 +2588,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `bluewave_backup_${Date.now()}.json`;
+                a.download = `freshly_backup_${Date.now()}.json`;
                 a.click();
                 URL.revokeObjectURL(url);
               }}
@@ -2599,7 +2630,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 8: STORE SETTINGS & THERMAL PRINTER */}
-      {activeTab === 'settings' && (
+      {activeTab === 'settings' && effectivePerms.settings && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -2857,7 +2888,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 9: SHIFT Z-REPORT AUTOMATION */}
-      {activeTab === 'shifts' && (() => {
+      {activeTab === 'shifts' && effectivePerms.shifts && (() => {
         const selectedShift =
           shifts.find((s) => s.id === selectedShiftId) || openShift || shifts[0] || null;
         const previewShift: ShiftReport | null = selectedShift
@@ -3752,14 +3783,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-[#06283D] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editingItem.available}
-                  onChange={(e) => setEditingItem({ ...editingItem, available: e.target.checked })}
-                />
-                <span>Available in QR Menu</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-xs font-medium text-[#06283D] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingItem.available}
+                    onChange={(e) => setEditingItem({ ...editingItem, available: e.target.checked })}
+                  />
+                  <span>Available in QR Menu</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold text-amber-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingItem.featured)}
+                    onChange={(e) => setEditingItem({ ...editingItem, featured: e.target.checked })}
+                  />
+                  <span>{t.featuredLabel} ({t.todaysOffersTitle})</span>
+                </label>
+              </div>
               <button
                 type="submit"
                 disabled={savingItem}
@@ -4575,7 +4616,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">
                     {t.custodyAmount}
