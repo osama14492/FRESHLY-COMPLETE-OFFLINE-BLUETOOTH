@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "FRESHLY · Premier Beveridge Co",
+  "short_name": "FRESHLY",
+  "description": "FRESHLY Premier Beveridge Co — Good Drinks... Good Mood. Multilingual QR menu, instant ordering, smart inventory, custody, and multi-currency thermal billing.",
+  "theme_color": "#06283D",
+  "background_color": "#F4FAFC",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
