@@ -1,8 +1,8 @@
-// Background Notification & Push Handler for Freshly Premier Beveridge Co Service Worker
+// Background Notification & Push Handler for FRESHLY · Premier Beveridge Co Service Worker
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Freshly Premier Beveridge Co',
+    title: 'FRESHLY · Premier Beveridge Co',
     body: 'New cafe order or exclusive coastal offer arrived.',
     tag: 'freshly-alert',
     url: '/',
@@ -36,7 +36,7 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SHOW_CAFE_NOTIFICATION') {
     const { title, body, tag, url } = event.data.payload || {};
     event.waitUntil(
-      self.registration.showNotification(title || 'Freshly Premier Beveridge Co', {
+      self.registration.showNotification(title || 'FRESHLY · Premier Beveridge Co', {
         body: body || '',
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',

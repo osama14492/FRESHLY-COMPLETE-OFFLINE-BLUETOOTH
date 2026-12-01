@@ -4,6 +4,7 @@ import {
   Archive,
   BarChart3,
   BellRing,
+  Briefcase,
   Calendar,
   CheckCircle2,
   Cloud,
@@ -14,6 +15,7 @@ import {
   FileCheck,
   History,
   ImagePlus,
+  KeyRound,
   Layers,
   Lock,
   LogIn,
@@ -24,6 +26,7 @@ import {
   QrCode,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Settings,
@@ -45,6 +48,7 @@ import {
   CafeSettings,
   CloudBackup,
   Currency,
+  CustodyRecord,
   ExclusiveDeal,
   ExpenseItem,
   InventoryItem,
@@ -57,7 +61,10 @@ import {
   PaymentMethod,
   PaymentStatus,
   ShiftReport,
+  StaffInvite,
   StaffMember,
+  StaffPermissionKey,
+  StaffPermissions,
   StaffRole,
 } from '../types/cafe';
 import { TRANSLATIONS } from '../i18n/translations';
@@ -67,11 +74,17 @@ import { getCategoryName, getDealTitle, getItemName } from './LocalizedHelper';
 import { playOrderAlertChime } from '../utils/audioAndAlerts';
 import { ORIGINAL_QR_IMAGE_PATH, ORIGINAL_QR_URL } from '../data/seedData';
 import { PosCashierPanel } from './PosCashierPanel';
+import {
+  ALL_PERMISSION_KEYS,
+  getDefaultPermissionsForRole,
+  resolveEffectivePermissions,
+} from '../utils/permissions';
 
 type AdminTab =
   | 'pos'
   | 'orders'
   | 'expenses'
+  | 'custody'
   | 'menu'
   | 'inventory'
   | 'analytics'
@@ -95,6 +108,7 @@ interface AdminDashboardViewProps {
   deals: ExclusiveDeal[];
   backups: CloudBackup[];
   expenses: ExpenseItem[];
+  custodyRecords: CustodyRecord[];
   pendingSyncCount: number;
   onSyncOfflineQueue: () => Promise<void>;
   isAdmin: boolean;
@@ -103,6 +117,7 @@ interface AdminDashboardViewProps {
   userEmail: string | null;
   userUid: string | null;
   staffMembers: StaffMember[];
+  staffInvites: StaffInvite[];
   shifts: ShiftReport[];
   auditLogs: AuditLog[];
   onSignIn: () => Promise<void>;
@@ -126,6 +141,8 @@ interface AdminDashboardViewProps {
   onDeleteOrder: (order: CafeOrder) => Promise<void>;
   onSaveExpense: (expense: ExpenseItem, isNew: boolean) => Promise<void>;
   onDeleteExpense: (expense: ExpenseItem) => Promise<void>;
+  onSaveCustody: (custody: CustodyRecord, isNew: boolean) => Promise<void>;
+  onDeleteCustody: (custody: CustodyRecord) => Promise<void>;
   onSaveMenuItem: (item: MenuItem) => Promise<void>;
   onDeleteMenuItem: (id: string) => Promise<void>;
   onSaveInventoryItem: (inv: InventoryItem) => Promise<void>;
@@ -148,8 +165,19 @@ interface AdminDashboardViewProps {
       notes: string;
     }
   ) => Promise<void>;
-  onSaveStaffMember: (member: { uid: string; email: string; role: StaffRole }) => Promise<void>;
+  onSaveStaffMember: (member: {
+    uid: string;
+    email: string;
+    displayName?: string;
+    role: StaffRole;
+    permissions?: StaffPermissions;
+    active?: boolean;
+  }) => Promise<void>;
   onDeleteStaffMember: (uid: string) => Promise<void>;
+  onSaveStaffInvite: (
+    invite: Omit<StaffInvite, 'id' | 'createdAt' | 'createdBy'> & { id?: string }
+  ) => Promise<void>;
+  onDeleteStaffInvite: (id: string) => Promise<void>;
   onOpenReceipt: (order: CafeOrder) => void;
   onBackToMenu: () => void;
   externalEditingOrder?: CafeOrder | null;
@@ -221,6 +249,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   deals,
   backups,
   expenses,
+  custodyRecords,
   pendingSyncCount,
   onSyncOfflineQueue,
   isAdmin,
@@ -229,6 +258,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   userEmail,
   userUid,
   staffMembers,
+  staffInvites,
   shifts,
   auditLogs,
   onSignIn,
@@ -243,6 +273,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onDeleteOrder,
   onSaveExpense,
   onDeleteExpense,
+  onSaveCustody,
+  onDeleteCustody,
   onSaveMenuItem,
   onDeleteMenuItem,
   onSaveInventoryItem,
@@ -255,6 +287,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onCloseShift,
   onSaveStaffMember,
   onDeleteStaffMember,
+  onSaveStaffInvite,
+  onDeleteStaffInvite,
   onOpenReceipt,
   onBackToMenu,
   externalEditingOrder,
@@ -285,6 +319,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [isNewExpense, setIsNewExpense] = useState(false);
   const [savingExpense, setSavingExpense] = useState(false);
 
+  // Cash Custody & Past Custody State
+  const [custodyFilter, setCustodyFilter] = useState<'all' | 'active' | 'settled'>('all');
+  const [editingCustody, setEditingCustody] = useState<CustodyRecord | null>(null);
+  const [isNewCustody, setIsNewCustody] = useState(false);
+  const [savingCustody, setSavingCustody] = useState(false);
+
   // Inventory Edit Modal
   const [editingInv, setEditingInv] = useState<InventoryItem | null>(null);
   const [savingInv, setSavingInv] = useState(false);
@@ -304,10 +344,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [selectedShiftId, setSelectedShiftId] = useState<string | null>(null);
   const [busyShift, setBusyShift] = useState(false);
 
-  // Staff Roles & Audit Trail State
+  // Staff Accounts, Permissions & Audit Trail State
   const [staffUidInput, setStaffUidInput] = useState('');
+  const [staffNameInput, setStaffNameInput] = useState('');
   const [staffEmailInput, setStaffEmailInput] = useState('');
   const [staffRoleInput, setStaffRoleInput] = useState<StaffRole>('cashier');
+  const [staffPermsInput, setStaffPermsInput] = useState<StaffPermissions>(() =>
+    getDefaultPermissionsForRole('cashier')
+  );
+  const [staffActiveInput, setStaffActiveInput] = useState<boolean>(true);
+  const [editingInviteId, setEditingInviteId] = useState<string | null>(null);
   const [savingStaff, setSavingStaff] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
 
@@ -327,6 +373,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [dealTitleEn, setDealTitleEn] = useState('');
   const [dealCode, setDealCode] = useState('SEA20');
   const [dealDiscount, setDealDiscount] = useState(20);
+  const [dealValidDate, setDealValidDate] = useState(() => getTodayDateString());
   const [dealMsgAr, setDealMsgAr] = useState('');
   const [dealMsgEn, setDealMsgEn] = useState('');
 
@@ -343,9 +390,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSavedMsg, setSettingsSavedMsg] = useState(false);
 
-  const canManageCatalog = staffRole === 'owner' || staffRole === 'manager';
-  const canEditInvoices = staffRole === 'owner' || staffRole === 'manager' || staffRole === 'cashier';
-  const canSeedCloud = isAdmin && canManageCatalog;
+  const currentStaffRecord = useMemo(
+    () =>
+      staffMembers.find(
+        (m) =>
+          (userUid && m.id === userUid) ||
+          (userEmail && m.email.toLowerCase() === userEmail.toLowerCase())
+      ) || null,
+    [staffMembers, userUid, userEmail]
+  );
+
+  const effectivePerms = useMemo(() => {
+    if (isDemoMode && !isAdmin) return getDefaultPermissionsForRole(staffRole);
+    if (userEmail?.toLowerCase() === 'okamel441@gmail.com') {
+      return getDefaultPermissionsForRole('owner');
+    }
+    return resolveEffectivePermissions(staffRole, currentStaffRecord?.permissions);
+  }, [isDemoMode, isAdmin, userEmail, staffRole, currentStaffRecord]);
+
+  const canManageCatalog = effectivePerms.menu || effectivePerms.settings || effectivePerms.staff;
+  const canEditInvoices = effectivePerms.pos || effectivePerms.orders || effectivePerms.expenses;
+  const canManageCustody = effectivePerms.custody;
+  const canManageStaff = effectivePerms.staff;
+  const canSeedCloud = isAdmin && (staffRole === 'owner' || effectivePerms.settings);
 
   React.useEffect(() => {
     setSettingsDraft(settings);
@@ -551,31 +618,47 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     barista: t.roleBarista,
   };
 
+  const permissionLabels: Record<StaffPermissionKey, string> = {
+    pos: t.permPos,
+    orders: t.permOrders,
+    expenses: t.permExpenses,
+    custody: t.permCustody,
+    menu: t.permMenu,
+    inventory: t.permInventory,
+    analytics: t.permAnalytics,
+    shifts: t.permShifts,
+    deals: t.permDeals,
+    backups: t.permBackups,
+    settings: t.permSettings,
+    staff: t.permStaff,
+  };
+
   const allTabs: Array<{
     id: AdminTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
-    roles: StaffRole[];
+    perm: StaffPermissionKey;
   }> = [
-    { id: 'pos', label: t.tabPos, icon: ShoppingCart, roles: ['owner', 'manager', 'cashier'] },
-    { id: 'orders', label: t.tabOrders, icon: Coffee, roles: ['owner', 'manager', 'cashier', 'barista'] },
-    { id: 'expenses', label: t.tabExpenses, icon: Receipt, roles: ['owner', 'manager', 'cashier'] },
-    { id: 'menu', label: t.tabMenu, icon: Layers, roles: ['owner', 'manager'] },
-    { id: 'inventory', label: t.tabInventory, icon: Package, roles: ['owner', 'manager', 'barista'] },
-    { id: 'analytics', label: t.tabAnalytics, icon: BarChart3, roles: ['owner', 'manager', 'cashier'] },
-    { id: 'shifts', label: t.tabShifts, icon: Lock, roles: ['owner', 'manager', 'cashier'] },
-    { id: 'qr', label: t.tabQrStudio, icon: QrCode, roles: ['owner', 'manager'] },
-    { id: 'deals', label: t.tabDeals, icon: Tag, roles: ['owner', 'manager'] },
-    { id: 'backups', label: t.tabBackups, icon: Cloud, roles: ['owner', 'manager'] },
-    { id: 'settings', label: t.tabSettings, icon: Settings, roles: ['owner', 'manager'] },
-    { id: 'staff_audit', label: t.tabStaffAudit, icon: Shield, roles: ['owner', 'manager'] },
+    { id: 'pos', label: t.tabPos, icon: ShoppingCart, perm: 'pos' },
+    { id: 'orders', label: t.tabOrders, icon: Coffee, perm: 'orders' },
+    { id: 'expenses', label: t.tabExpenses, icon: Receipt, perm: 'expenses' },
+    { id: 'custody', label: t.tabCustody, icon: Briefcase, perm: 'custody' },
+    { id: 'menu', label: t.tabMenu, icon: Layers, perm: 'menu' },
+    { id: 'inventory', label: t.tabInventory, icon: Package, perm: 'inventory' },
+    { id: 'analytics', label: t.tabAnalytics, icon: BarChart3, perm: 'analytics' },
+    { id: 'shifts', label: t.tabShifts, icon: Lock, perm: 'shifts' },
+    { id: 'qr', label: t.tabQrStudio, icon: QrCode, perm: 'menu' },
+    { id: 'deals', label: t.tabDeals, icon: Tag, perm: 'deals' },
+    { id: 'backups', label: t.tabBackups, icon: Cloud, perm: 'backups' },
+    { id: 'settings', label: t.tabSettings, icon: Settings, perm: 'settings' },
+    { id: 'staff_audit', label: t.tabStaffAudit, icon: Shield, perm: 'staff' },
   ];
 
-  const tabs = allTabs.filter((tb) => tb.roles.includes(staffRole));
+  const tabs = allTabs.filter((tb) => effectivePerms[tb.perm]);
 
   React.useEffect(() => {
-    if (!tabs.some((tb) => tb.id === activeTab)) {
-      setActiveTab('orders');
+    if (tabs.length > 0 && !tabs.some((tb) => tb.id === activeTab)) {
+      setActiveTab(tabs[0].id);
     }
   }, [staffRole, activeTab, tabs]);
 
@@ -584,7 +667,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       <div className="max-w-lg mx-auto px-4 py-14">
         <div className="bg-white border border-sky-100 rounded-3xl p-8 shadow-sm text-center space-y-5">
           <div className="flex justify-center">
-            <CoastalLogo palette={settings.logoPalette} size={60} />
+            <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={60} />
           </div>
           <div>
             <h2 className="text-xl font-bold text-[#06283D]">{t.adminSignInTitle}</h2>
@@ -756,7 +839,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       priceUsd: 4.5,
       priceEgp: Math.round(4.5 * settings.rateEgpPerUsd),
       priceEur: Number((4.5 * settings.rateEurPerUsd).toFixed(2)),
-      imageUrl: '/src/assets/images/drink_aegean_espresso_1796023590383.jpg',
+      imageUrl: '/freshly-images/ic_classic.webp',
       available: true,
       featured: false,
       prepMinutes: 5,
@@ -780,7 +863,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* Status / Sync Bar */}
       <div className="bg-white border border-sky-100 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <CoastalLogo palette={settings.logoPalette} size={38} />
+          <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={38} />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-bold text-[#06283D]">
@@ -1280,6 +1363,188 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         );
       })()}
 
+      {/* TAB: CASH CUSTODY & PAST CUSTODY (العهدة والعهدة السابقة) */}
+      {activeTab === 'custody' && canManageCustody && (() => {
+        const visibleCustody =
+          custodyFilter === 'all'
+            ? custodyRecords
+            : custodyRecords.filter((c) => c.status === custodyFilter);
+        const activeRemainingEgp = custodyRecords
+          .filter((c) => c.status === 'active')
+          .reduce(
+            (sum, c) =>
+              sum + convertAmount(Math.max(0, c.amount - c.spentAmount), c.currency, 'EGP', settings),
+            0
+          );
+        const pastCustodyTotalEgp = custodyRecords
+          .filter((c) => c.status === 'settled')
+          .reduce((sum, c) => sum + convertAmount(c.amount, c.currency, 'EGP', settings), 0);
+
+        return (
+          <div className="space-y-6">
+            {/* KPI Summary Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="text-xs text-slate-500">{t.activeCustody}</div>
+                <div className="mt-2 text-2xl font-bold text-[#0B4F6C] tabular-nums">
+                  {formatMoney(activeRemainingEgp, 'EGP', lang)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400">
+                  {custodyRecords.filter((c) => c.status === 'active').length} {t.activeLabel}
+                </div>
+              </div>
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="text-xs text-slate-500">{t.pastCustody}</div>
+                <div className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">
+                  {formatMoney(pastCustodyTotalEgp, 'EGP', lang)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400">
+                  {custodyRecords.filter((c) => c.status === 'settled').length} {t.settledLabel}
+                </div>
+              </div>
+              <div className="bg-white border border-sky-100 rounded-2xl p-5 flex items-center justify-between">
+                <div>
+                  <div className="text-xs text-slate-500">{t.addCustody}</div>
+                  <div className="text-xs text-slate-400 mt-1">{t.custodyDate}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewCustody(true);
+                    setEditingCustody({
+                      id: `cust_${Date.now()}`,
+                      title: '',
+                      holderName: '',
+                      amount: 0,
+                      spentAmount: 0,
+                      currency: 'EGP',
+                      status: 'active',
+                      date: getTodayDateString(),
+                      notes: '',
+                      createdBy: userEmail || 'staff',
+                    });
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-[#FCE588]" />
+                  <span>{t.addCustody}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Filter Pills: All | Active | Settled/Past */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: t.allCategories },
+                  { id: 'active', label: t.activeCustody },
+                  { id: 'settled', label: t.pastCustody },
+                ] as const
+              ).map((flt) => (
+                <button
+                  key={flt.id}
+                  type="button"
+                  onClick={() => setCustodyFilter(flt.id)}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                    custodyFilter === flt.id
+                      ? 'bg-[#06283D] text-white'
+                      : 'bg-white border border-sky-100 text-slate-600 hover:bg-sky-50'
+                  }`}
+                >
+                  {flt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Custody Records Table */}
+            <div className="bg-white border border-sky-100 rounded-2xl overflow-x-auto">
+              <table className="w-full text-start text-xs sm:text-sm">
+                <thead className="bg-[#F4FAFC] border-b border-sky-100 text-slate-600">
+                  <tr>
+                    <th className="py-3.5 px-4 text-start font-semibold">{t.custodyDate}</th>
+                    <th className="py-3.5 px-4 text-start font-semibold">{t.custodyHolder}</th>
+                    <th className="py-3.5 px-4 text-start font-semibold">{t.custodyTitle}</th>
+                    <th className="py-3.5 px-4 text-end font-semibold">{t.custodyAmount}</th>
+                    <th className="py-3.5 px-4 text-end font-semibold">{t.custodySpent}</th>
+                    <th className="py-3.5 px-4 text-end font-semibold">{t.custodyRemaining}</th>
+                    <th className="py-3.5 px-4 text-center font-semibold">{t.custodyStatus}</th>
+                    <th className="py-3.5 px-4 text-end font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sky-50">
+                  {visibleCustody.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-slate-500">
+                        {t.noCustodyYet}
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleCustody.map((c) => {
+                      const remaining = Number((c.amount - c.spentAmount).toFixed(2));
+                      return (
+                        <tr key={c.id} className="hover:bg-sky-50/40">
+                          <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600 whitespace-nowrap">
+                            {c.date}
+                          </td>
+                          <td className="py-3 px-4 font-semibold text-[#06283D]">
+                            {c.holderName}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-medium text-[#06283D]">{c.title}</div>
+                            {c.notes && <div className="text-[11px] text-slate-400">{c.notes}</div>}
+                          </td>
+                          <td className="py-3 px-4 text-end font-bold tabular-nums text-[#06283D]">
+                            {formatMoney(c.amount, c.currency, lang)}
+                          </td>
+                          <td className="py-3 px-4 text-end tabular-nums text-rose-700">
+                            {formatMoney(c.spentAmount, c.currency, lang)}
+                          </td>
+                          <td className="py-3 px-4 text-end font-bold tabular-nums text-[#0B4F6C]">
+                            {formatMoney(remaining, c.currency, lang)}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <span
+                              className={`inline-flex px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${
+                                c.status === 'active'
+                                  ? 'bg-amber-50 border border-amber-200 text-amber-800'
+                                  : 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                              }`}
+                            >
+                              {c.status === 'active' ? t.activeLabel : t.settledLabel}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-end">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsNewCustody(false);
+                                  setEditingCustody({ ...c });
+                                }}
+                                className="min-h-[34px] px-2.5 rounded-lg border border-sky-200 bg-sky-50 text-[#0B4F6C] text-xs font-semibold hover:bg-sky-100 cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteCustody(c)}
+                                className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 text-rose-600 text-xs hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* TAB 2: MENU & PHOTO STUDIO */}
       {activeTab === 'menu' && (
         <div className="space-y-4">
@@ -1752,7 +2017,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             {/* Report Print Header */}
             <div className="bg-white border border-sky-100 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <CoastalLogo palette={settings.logoPalette} size={44} />
+                <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={44} />
                 <div>
                   <h3 className="text-base sm:text-lg font-bold text-[#06283D]">{settings.cafeName}</h3>
                   <div className="text-xs text-slate-500">
@@ -1836,7 +2101,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
             {/* Treasury & Multi-Currency Breakdown Strip */}
             <div className="bg-white border border-sky-100 rounded-2xl p-5 space-y-3">
-              <h4 className="text-sm font-bold text-[#06283D]">{t.treasuryBalance}</h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-[#06283D]">{t.treasuryBalance}</h4>
+                <span className="text-xs font-semibold text-[#0B4F6C] bg-sky-50 border border-sky-100 px-3 py-1 rounded-lg tabular-nums">
+                  {t.activeCustody}:{' '}
+                  {formatMoney(
+                    custodyRecords
+                      .filter((c) => c.status === 'active')
+                      .reduce(
+                        (s, c) =>
+                          s +
+                          convertAmount(
+                            Math.max(0, c.amount - c.spentAmount),
+                            c.currency,
+                            'EGP',
+                            settings
+                          ),
+                        0
+                      ),
+                    'EGP',
+                    lang
+                  )}
+                </span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {(['EGP', 'EUR', 'USD'] as const).map((curr) => (
                   <div
@@ -2001,7 +2288,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             >
               <div className="bg-white rounded-2xl p-6 text-[#06283D] space-y-3">
                 <div className="flex justify-center">
-                  <CoastalLogo palette={settings.logoPalette} size={52} />
+                  <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={52} />
                 </div>
                 <div className="text-base font-bold">{settings.cafeName}</div>
                 <div className="text-xs text-slate-500">
@@ -2114,6 +2401,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 messageEn: dealMsgEn.trim() || 'Exclusive coastal offer available now!',
                 discountPercent: Number(dealDiscount),
                 promoCode: dealCode.trim().toUpperCase(),
+                validDate: dealValidDate || getTodayDateString(),
                 active: true,
               });
               setDealTitleAr('');
@@ -2140,7 +2428,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               onChange={(e) => setDealTitleEn(e.target.value)}
               className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
             />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2.5">
               <input
                 type="text"
                 required
@@ -2148,7 +2436,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 placeholder="Promo Code"
                 value={dealCode}
                 onChange={(e) => setDealCode(e.target.value)}
-                className="min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs font-mono-tabular uppercase"
+                className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-mono-tabular uppercase"
               />
               <input
                 type="number"
@@ -2156,7 +2444,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 max={90}
                 value={dealDiscount}
                 onChange={(e) => setDealDiscount(Number(e.target.value))}
-                className="min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs tabular-nums"
+                className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+              />
+              <input
+                type="date"
+                required
+                aria-label={t.offerDateLabel}
+                value={dealValidDate}
+                onChange={(e) => setDealValidDate(e.target.value)}
+                className="min-h-[42px] px-2.5 rounded-xl border border-sky-200 text-xs font-mono-tabular"
               />
             </div>
             <input
@@ -2190,20 +2486,35 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               >
                 <div>
                   <div className="text-sm font-bold text-[#06283D]">{getDealTitle(d, lang)}</div>
-                  <div className="text-xs text-slate-600 mt-0.5">
-                    {d.promoCode} · -{d.discountPercent}%
+                  <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
+                    <span>
+                      {d.promoCode} · -{d.discountPercent}%
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-sky-200 font-mono-tabular text-[11px]">
+                      <Calendar className="w-3 h-3 text-[#0284C7]" />
+                      {d.validDate || getTodayDateString()}
+                    </span>
                   </div>
                 </div>
-                <button
-                  onClick={() => onSaveDeal({ ...d, active: !d.active })}
-                  className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                    d.active
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-200 text-slate-700'
-                  }`}
-                >
-                  {d.active ? 'Active' : 'Paused'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    aria-label={t.offerDateLabel}
+                    value={d.validDate || getTodayDateString()}
+                    onChange={(e) => onSaveDeal({ ...d, validDate: e.target.value })}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-sky-200 bg-white text-xs font-mono-tabular"
+                  />
+                  <button
+                    onClick={() => onSaveDeal({ ...d, active: !d.active })}
+                    className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      d.active
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {d.active ? 'Active' : 'Paused'}
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -2327,31 +2638,78 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Logo Recoloring Palette */}
-          <div>
-            <label className="text-xs font-semibold text-[#06283D] block mb-2.5">
-              {t.logoPaletteLabel}
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(Object.keys(LOGO_PALETTES) as LogoPalette[]).map((palKey) => {
-                const p = LOGO_PALETTES[palKey];
-                const active = settingsDraft.logoPalette === palKey;
-                return (
-                  <button
-                    key={palKey}
-                    type="button"
-                    onClick={() => setSettingsDraft({ ...settingsDraft, logoPalette: palKey })}
-                    className={`p-3 rounded-2xl border flex items-center gap-3 text-start transition-all cursor-pointer ${
-                      active ? 'border-[#0284C7] bg-sky-50' : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <CoastalLogo palette={palKey} size={36} />
-                    <span className="text-xs font-semibold text-[#06283D]">
-                      {lang === 'ar' ? p.nameAr : p.nameEn}
-                    </span>
-                  </button>
-                );
-              })}
+          {/* Logo Recoloring Palette & Custom Brand Logo Upload */}
+          <div className="space-y-4">
+            <div>
+              <label className="text-xs font-semibold text-[#06283D] block mb-2.5">
+                {t.logoPaletteLabel}
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {(Object.keys(LOGO_PALETTES) as LogoPalette[]).map((palKey) => {
+                  const p = LOGO_PALETTES[palKey];
+                  const active = settingsDraft.logoPalette === palKey;
+                  return (
+                    <button
+                      key={palKey}
+                      type="button"
+                      onClick={() => setSettingsDraft({ ...settingsDraft, logoPalette: palKey })}
+                      className={`p-3 rounded-2xl border flex items-center gap-3 text-start transition-all cursor-pointer ${
+                        active ? 'border-[#0284C7] bg-sky-50' : 'border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <CoastalLogo palette={palKey} logoUrl={settingsDraft.logoUrl} size={36} />
+                      <span className="text-xs font-semibold text-[#06283D]">
+                        {lang === 'ar' ? p.nameAr : p.nameEn}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#F4FAFC] border border-sky-100 flex flex-col sm:flex-row items-center gap-4">
+              <CoastalLogo
+                palette={settingsDraft.logoPalette}
+                logoUrl={settingsDraft.logoUrl}
+                variant="goldCrest"
+                size={64}
+              />
+              <div className="flex-1 w-full space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-2 min-h-[38px] px-4 rounded-xl bg-[#0284C7] text-white text-xs font-semibold cursor-pointer hover:bg-[#0369A1]">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{t.uploadLogoLabel}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const dataUrl = await compressImageFileToDataUrl(file);
+                        setSettingsDraft({ ...settingsDraft, logoUrl: dataUrl });
+                      }}
+                    />
+                  </label>
+                  {settingsDraft.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setSettingsDraft({ ...settingsDraft, logoUrl: '' })}
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{t.resetDefaultLogo}</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  placeholder="Logo Image URL (optional)..."
+                  value={settingsDraft.logoUrl || ''}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, logoUrl: e.target.value })}
+                  className="w-full min-h-[36px] px-3 rounded-lg border border-sky-200 bg-white text-xs"
+                />
+              </div>
             </div>
           </div>
 
@@ -2758,7 +3116,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               >
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-100 pb-4">
                   <div className="flex items-center gap-3">
-                    <CoastalLogo palette={settings.logoPalette} size={42} />
+                    <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={42} />
                     <div>
                       <h3 className="text-base font-bold text-[#06283D]">
                         {settings.cafeName} · {previewShift.shiftNumber}
@@ -2839,65 +3197,160 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         );
       })()}
 
-      {/* TAB 10: STAFF ROLES (RBAC) & IMMUTABLE AUDIT TRAIL */}
-      {activeTab === 'staff_audit' && canManageCatalog && (
+      {/* TAB 10: EMPLOYEE ACCOUNTS, GRANULAR PERMISSIONS (RBAC) & AUDIT TRAIL */}
+      {activeTab === 'staff_audit' && canManageStaff && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Add / Update Staff Role */}
+            {/* Create Employee Account / Edit Permissions Form */}
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!staffUidInput.trim() || !staffEmailInput.trim() || savingStaff) return;
+                const cleanEmail = staffEmailInput.trim().toLowerCase();
+                if (!cleanEmail || savingStaff) return;
                 setSavingStaff(true);
                 try {
-                  await onSaveStaffMember({
-                    uid: staffUidInput.trim(),
-                    email: staffEmailInput.trim().toLowerCase(),
-                    role: staffRoleInput,
-                  });
+                  const explicitUid = staffUidInput.trim();
+                  const existingStaffByEmail = staffMembers.find(
+                    (m) => m.email.toLowerCase() === cleanEmail
+                  );
+                  if (explicitUid || existingStaffByEmail) {
+                    await onSaveStaffMember({
+                      uid: explicitUid || existingStaffByEmail!.id,
+                      email: cleanEmail,
+                      displayName: staffNameInput.trim() || cleanEmail.split('@')[0],
+                      role: staffRoleInput,
+                      permissions: staffPermsInput,
+                      active: staffActiveInput,
+                    });
+                  } else {
+                    await onSaveStaffInvite({
+                      id: editingInviteId || undefined,
+                      email: cleanEmail,
+                      displayName: staffNameInput.trim() || cleanEmail.split('@')[0],
+                      role: staffRoleInput,
+                      permissions: staffPermsInput,
+                      active: staffActiveInput,
+                    });
+                  }
                   setStaffUidInput('');
+                  setStaffNameInput('');
                   setStaffEmailInput('');
+                  setEditingInviteId(null);
+                  setStaffRoleInput('cashier');
+                  setStaffPermsInput(getDefaultPermissionsForRole('cashier'));
+                  setStaffActiveInput(true);
                 } finally {
                   setSavingStaff(false);
                 }
               }}
               className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-4"
             >
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-[#0284C7]" />
-                <h3 className="text-base font-bold text-[#06283D]">{t.staffRolesTitle}</h3>
-              </div>
-              {userUid && (
-                <div className="p-3 rounded-xl bg-[#F4FAFC] border border-sky-100 text-[11px] text-slate-600 break-all">
-                  Current UID: <span className="font-mono-tabular font-bold text-[#06283D]">{userUid}</span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-[#0284C7]" />
+                  <h3 className="text-base font-bold text-[#06283D]">{t.createEmployeeTitle}</h3>
                 </div>
-              )}
+                {(staffUidInput || editingInviteId) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStaffUidInput('');
+                      setStaffNameInput('');
+                      setStaffEmailInput('');
+                      setEditingInviteId(null);
+                      setStaffRoleInput('cashier');
+                      setStaffPermsInput(getDefaultPermissionsForRole('cashier'));
+                      setStaffActiveInput(true);
+                    }}
+                    className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    {t.close}
+                  </button>
+                )}
+              </div>
+
               <input
                 type="text"
                 required
-                placeholder="Firebase User UID"
-                value={staffUidInput}
-                onChange={(e) => setStaffUidInput(e.target.value)}
-                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs font-mono-tabular"
+                placeholder={t.employeeName}
+                value={staffNameInput}
+                onChange={(e) => setStaffNameInput(e.target.value)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
               />
+
               <input
                 type="email"
                 required
-                placeholder="Staff Google Email"
+                placeholder="Staff Google Email (example@gmail.com)"
                 value={staffEmailInput}
                 onChange={(e) => setStaffEmailInput(e.target.value)}
                 className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
               />
-              <select
-                value={staffRoleInput}
-                onChange={(e) => setStaffRoleInput(e.target.value as StaffRole)}
-                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs font-semibold"
-              >
-                <option value="owner">{t.roleOwner}</option>
-                <option value="manager">{t.roleManager}</option>
-                <option value="cashier">{t.roleCashier}</option>
-                <option value="barista">{t.roleBarista}</option>
-              </select>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  value={staffRoleInput}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as StaffRole;
+                    setStaffRoleInput(nextRole);
+                    setStaffPermsInput(getDefaultPermissionsForRole(nextRole));
+                  }}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-semibold"
+                >
+                  <option value="owner">{t.roleOwner}</option>
+                  <option value="manager">{t.roleManager}</option>
+                  <option value="cashier">{t.roleCashier}</option>
+                  <option value="barista">{t.roleBarista}</option>
+                </select>
+
+                <label className="min-h-[42px] px-3 rounded-xl border border-sky-200 bg-[#F4FAFC] flex items-center justify-between text-xs font-semibold text-[#06283D] cursor-pointer">
+                  <span>{t.accountActiveLabel}</span>
+                  <input
+                    type="checkbox"
+                    checked={staffActiveInput}
+                    onChange={(e) => setStaffActiveInput(e.target.checked)}
+                    className="w-4 h-4 accent-[#0B4F6C]"
+                  />
+                </label>
+              </div>
+
+              <input
+                type="text"
+                placeholder="Firebase UID (Optional — auto-activates on Google Sign-In)"
+                value={staffUidInput}
+                onChange={(e) => setStaffUidInput(e.target.value)}
+                className="w-full min-h-[38px] px-3.5 rounded-xl border border-sky-200 text-[11px] font-mono-tabular bg-slate-50/60"
+              />
+
+              {/* 12 Granular Permission Checkboxes */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#06283D]">
+                  <KeyRound className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <span>{t.permissionsLabel}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 bg-[#F4FAFC] border border-sky-100 rounded-xl p-3">
+                  {ALL_PERMISSION_KEYS.map((permKey) => (
+                    <label
+                      key={permKey}
+                      className="flex items-center gap-2 text-[11px] font-medium text-[#06283D] cursor-pointer select-none"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={staffPermsInput[permKey]}
+                        onChange={(e) =>
+                          setStaffPermsInput((prev) => ({
+                            ...prev,
+                            [permKey]: e.target.checked,
+                          }))
+                        }
+                        className="w-3.5 h-3.5 accent-[#0B4F6C] shrink-0"
+                      />
+                      <span className="truncate">{permissionLabels[permKey]}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
               <button
                 type="submit"
                 disabled={savingStaff}
@@ -2907,40 +3360,148 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </button>
             </form>
 
-            {/* Staff Directory */}
-            <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-3">
-              <h4 className="text-sm font-bold text-[#06283D]">
-                {t.staffRolesTitle} ({staffMembers.length})
-              </h4>
-              {staffMembers.length === 0 ? (
-                <p className="text-xs text-slate-500 py-6 text-center">
-                  Owner account is active. Add managers, cashiers, or baristas by Firebase UID.
-                </p>
-              ) : (
-                <div className="divide-y divide-sky-100">
-                  {staffMembers.map((st) => (
-                    <div key={st.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold text-[#06283D]">{st.email}</div>
-                        <div className="text-[11px] font-mono-tabular text-slate-500">{st.id}</div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-xs font-bold text-[#0B4F6C]">
-                          {roleLabels[st.role]}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteStaffMember(st.id)}
-                          className="min-h-[36px] min-w-[36px] rounded-lg border border-rose-200 text-rose-600 flex items-center justify-center hover:bg-rose-50 cursor-pointer"
-                          aria-label={t.deleteItem}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+            {/* Staff Directory & Created Employee Invites */}
+            <div className="lg:col-span-7 space-y-4">
+              {staffInvites.length > 0 && (
+                <div className="bg-white border border-sky-100 rounded-2xl p-6 space-y-3">
+                  <h4 className="text-sm font-bold text-[#06283D]">
+                    {t.pendingInvitesTitle} ({staffInvites.length})
+                  </h4>
+                  <div className="divide-y divide-sky-100">
+                    {staffInvites.map((inv) => {
+                      const enabledKeys = ALL_PERMISSION_KEYS.filter((k) => inv.permissions?.[k]);
+                      return (
+                        <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-[#06283D]">{inv.displayName}</span>
+                              <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#0B4F6C]">
+                                {roleLabels[inv.role]}
+                              </span>
+                              {!inv.active && (
+                                <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-bold">
+                                  Paused
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-600">{inv.email}</div>
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {enabledKeys.map((k) => (
+                                <span
+                                  key={k}
+                                  className="px-1.5 py-0.5 rounded bg-[#F4FAFC] border border-sky-100 text-[10px] text-[#05384C]"
+                                >
+                                  {permissionLabels[k]}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingInviteId(inv.id);
+                                setStaffUidInput('');
+                                setStaffNameInput(inv.displayName);
+                                setStaffEmailInput(inv.email);
+                                setStaffRoleInput(inv.role);
+                                setStaffPermsInput(
+                                  resolveEffectivePermissions(inv.role, inv.permissions)
+                                );
+                                setStaffActiveInput(inv.active);
+                              }}
+                              className="min-h-[34px] px-2.5 rounded-lg border border-sky-200 bg-sky-50 text-[#0B4F6C] text-xs font-semibold hover:bg-sky-100 cursor-pointer"
+                            >
+                              {t.editPermissionsBtn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteStaffInvite(inv.id)}
+                              className="min-h-[34px] min-w-[34px] rounded-lg border border-rose-200 text-rose-600 flex items-center justify-center hover:bg-rose-50 cursor-pointer"
+                              aria-label={t.deleteItem}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
+
+              <div className="bg-white border border-sky-100 rounded-2xl p-6 space-y-3">
+                <h4 className="text-sm font-bold text-[#06283D]">
+                  {t.staffRolesTitle} ({staffMembers.length})
+                </h4>
+                {staffMembers.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-6 text-center">
+                    Owner account is active. Create employee accounts above using their Google Email & custom permissions.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-sky-100">
+                    {staffMembers.map((st) => {
+                      const perms = resolveEffectivePermissions(st.role, st.permissions);
+                      const enabledKeys = ALL_PERMISSION_KEYS.filter((k) => perms[k]);
+                      return (
+                        <div key={st.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-[#06283D]">
+                                {st.displayName || st.email}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#0B4F6C]">
+                                {roleLabels[st.role]}
+                              </span>
+                              {st.active === false && (
+                                <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-bold">
+                                  Disabled
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500">{st.email}</div>
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {enabledKeys.map((k) => (
+                                <span
+                                  key={k}
+                                  className="px-1.5 py-0.5 rounded bg-[#F4FAFC] border border-sky-100 text-[10px] text-[#05384C]"
+                                >
+                                  {permissionLabels[k]}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingInviteId(null);
+                                setStaffUidInput(st.id);
+                                setStaffNameInput(st.displayName || st.email.split('@')[0]);
+                                setStaffEmailInput(st.email);
+                                setStaffRoleInput(st.role);
+                                setStaffPermsInput(perms);
+                                setStaffActiveInput(st.active !== false);
+                              }}
+                              className="min-h-[36px] px-3 rounded-lg border border-sky-200 bg-sky-50 text-[#0B4F6C] text-xs font-semibold hover:bg-sky-100 cursor-pointer"
+                            >
+                              {t.editPermissionsBtn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteStaffMember(st.id)}
+                              className="min-h-[36px] min-w-[36px] rounded-lg border border-rose-200 text-rose-600 flex items-center justify-center hover:bg-rose-50 cursor-pointer"
+                              aria-label={t.deleteItem}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -3907,6 +4468,208 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <button
                 type="submit"
                 disabled={savingInv}
+                className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* CUSTODY EDITOR MODAL (ACTIVE & PAST CUSTODY) */}
+      {editingCustody && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!editingCustody.title.trim() || !editingCustody.holderName.trim()) return;
+              setSavingCustody(true);
+              try {
+                await onSaveCustody(editingCustody, isNewCustody);
+                setEditingCustody(null);
+              } finally {
+                setSavingCustody(false);
+              }
+            }}
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <h3 className="text-base font-bold text-[#06283D]">
+                {isNewCustody ? t.addCustody : t.editCustody}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingCustody(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-sky-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  {t.custodyHolder}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={editingCustody.holderName}
+                  onChange={(e) =>
+                    setEditingCustody({ ...editingCustody, holderName: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  {t.custodyTitle}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={editingCustody.title}
+                  onChange={(e) =>
+                    setEditingCustody({ ...editingCustody, title: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    {t.custodyDate}
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editingCustody.date}
+                    onChange={(e) =>
+                      setEditingCustody({ ...editingCustody, date: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    {t.custodyStatus}
+                  </label>
+                  <select
+                    value={editingCustody.status}
+                    onChange={(e) =>
+                      setEditingCustody({
+                        ...editingCustody,
+                        status: e.target.value as 'active' | 'settled',
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-semibold"
+                  >
+                    <option value="active">{t.activeLabel}</option>
+                    <option value="settled">{t.settledLabel}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    {t.custodyAmount}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    required
+                    value={editingCustody.amount}
+                    onChange={(e) =>
+                      setEditingCustody({ ...editingCustody, amount: Number(e.target.value) })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-sky-200 font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    {t.custodySpent}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    required
+                    value={editingCustody.spentAmount}
+                    onChange={(e) =>
+                      setEditingCustody({
+                        ...editingCustody,
+                        spentAmount: Number(e.target.value),
+                      })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-sky-200 font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Currency
+                  </label>
+                  <select
+                    value={editingCustody.currency}
+                    onChange={(e) =>
+                      setEditingCustody({
+                        ...editingCustody,
+                        currency: e.target.value as Currency,
+                      })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-sky-200 font-semibold"
+                  >
+                    <option value="EGP">EGP</option>
+                    <option value="EUR">EUR</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-[#F4FAFC] border border-sky-100 flex items-center justify-between text-xs">
+                <span className="text-slate-600 font-semibold">{t.custodyRemaining}</span>
+                <span className="font-bold text-[#0B4F6C] tabular-nums">
+                  {formatMoney(
+                    Number((editingCustody.amount - editingCustody.spentAmount).toFixed(2)),
+                    editingCustody.currency,
+                    lang
+                  )}
+                </span>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  {t.expenseNotes}
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={editingCustody.notes}
+                  onChange={(e) =>
+                    setEditingCustody({ ...editingCustody, notes: e.target.value })
+                  }
+                  className="w-full p-3 rounded-xl border border-sky-200"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingCustody(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                disabled={savingCustody}
                 className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
               >
                 {t.saveChanges}

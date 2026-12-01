@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -38,6 +39,7 @@ import {
   CartEntry,
   CloudBackup,
   Currency,
+  CustodyRecord,
   ExclusiveDeal,
   ExpenseItem,
   InventoryItem,
@@ -49,10 +51,13 @@ import {
   PaymentMethod,
   PaymentStatus,
   ShiftReport,
+  StaffInvite,
   StaffMember,
+  StaffPermissions,
   StaffRole,
   SupportTicket,
 } from './types/cafe';
+import { resolveEffectivePermissions } from './utils/permissions';
 import {
   DEFAULT_SETTINGS,
   INITIAL_CATEGORIES,
@@ -132,6 +137,7 @@ export default function App() {
   // Auth & Staff RBAC state
   const [user, setUser] = useState<User | null>(null);
   const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
+  const [staffPermissions, setStaffPermissions] = useState<StaffPermissions | null>(null);
   const [demoRole, setDemoRole] = useState<StaffRole>('owner');
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => safeNotificationsGranted());
@@ -151,9 +157,11 @@ export default function App() {
   const [backups, setBackups] = useState<CloudBackup[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([]);
   const [shifts, setShifts] = useState<ShiftReport[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
+  const [custodyRecords, setCustodyRecords] = useState<CustodyRecord[]>([]);
 
   const [activeOrderId, setActiveOrderId] = useState<string | null>(initialTrackId);
   const [activeOrder, setActiveOrder] = useState<CafeOrder | null>(null);
@@ -163,11 +171,117 @@ export default function App() {
   const [cartCount, setCartCount] = useState(0);
   const [openCartSignal, setOpenCartSignal] = useState(0);
   const [openQrSignal, setOpenQrSignal] = useState(0);
+  const [menuModalOpen, setMenuModalOpen] = useState(false);
+  const [closeModalSignal, setCloseModalSignal] = useState(0);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getOfflineQueue().length);
 
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
   const initialOrdersLoadedRef = useRef<boolean>(false);
   const lastTrackedStatusRef = useRef<string | null>(null);
+  const routeHistoryRef = useRef<AppRoute[]>([params.get('track') ? 'tracker' : 'menu']);
+  const latestNavStateRef = useRef<{
+    route: AppRoute;
+    hasReceipt: boolean;
+    hasMenuModal: boolean;
+  }>({
+    route: params.get('track') ? 'tracker' : 'menu',
+    hasReceipt: false,
+    hasMenuModal: false,
+  });
+
+  latestNavStateRef.current = {
+    route,
+    hasReceipt: Boolean(receiptOrder),
+    hasMenuModal: menuModalOpen,
+  };
+
+  const navigateTo = (nextRoute: AppRoute) => {
+    setRoute((curr) => {
+      if (curr !== nextRoute) {
+        routeHistoryRef.current.push(nextRoute);
+        if (routeHistoryRef.current.length > 25) {
+          routeHistoryRef.current.shift();
+        }
+        if (typeof window !== 'undefined') {
+          try {
+            window.history.pushState({ freshlyGuard: true, route: nextRoute }, '');
+          } catch {
+            // Ignore restricted history push inside sandboxed frames
+          }
+        }
+      }
+      return nextRoute;
+    });
+  };
+
+  // Smart Mobile Back Button: Scroll to top if scrolled down, else close active modal or go back to previous screen
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    try {
+      window.history.pushState({ freshlyGuard: true }, '');
+    } catch {
+      // Ignore if history push is restricted
+    }
+
+    const handlePopState = () => {
+      if (window.scrollY > 80) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        try {
+          window.history.pushState({ freshlyGuard: true }, '');
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      const snap = latestNavStateRef.current;
+      if (snap.hasReceipt) {
+        setReceiptOrder(null);
+        try {
+          window.history.pushState({ freshlyGuard: true }, '');
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+      if (snap.hasMenuModal) {
+        setCloseModalSignal((n) => n + 1);
+        try {
+          window.history.pushState({ freshlyGuard: true }, '');
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      if (routeHistoryRef.current.length > 1) {
+        routeHistoryRef.current.pop();
+        const prevRoute = routeHistoryRef.current[routeHistoryRef.current.length - 1] || 'menu';
+        setRoute(prevRoute);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        try {
+          window.history.pushState({ freshlyGuard: true, route: prevRoute }, '');
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      if (snap.route !== 'menu') {
+        routeHistoryRef.current = ['menu'];
+        setRoute('menu');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        try {
+          window.history.pushState({ freshlyGuard: true, route: 'menu' }, '');
+        } catch {
+          // Ignore
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const t = TRANSLATIONS[lang];
 
@@ -188,32 +302,73 @@ export default function App() {
     setTimeout(() => setToastMsg((curr) => (curr === msg ? null : curr)), 3500);
   };
 
-  // Startup connection check & Auth listener
+  // Startup connection check & Auth listener (supports pre-created Staff Invites auto-claim)
   useEffect(() => {
     testConnection();
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       if (!u) {
         setStaffRole(null);
+        setStaffPermissions(null);
         return;
       }
       if (u.email === ADMIN_EMAIL && u.emailVerified) {
         setStaffRole('owner');
+        setStaffPermissions(resolveEffectivePermissions('owner'));
         return;
       }
       try {
         const adminSnap = await getDoc(doc(db, 'admins', u.uid));
         if (adminSnap.exists() && u.emailVerified) {
-          const data = adminSnap.data() as { role?: string };
+          const data = adminSnap.data() as {
+            role?: string;
+            active?: boolean;
+            permissions?: Partial<StaffPermissions>;
+          };
+          if (data.active === false) {
+            setStaffRole(null);
+            setStaffPermissions(null);
+            return;
+          }
           const role = data.role;
           if (role === 'owner' || role === 'manager' || role === 'cashier' || role === 'barista') {
             setStaffRole(role);
+            setStaffPermissions(resolveEffectivePermissions(role, data.permissions));
+            return;
+          }
+        }
+
+        // Auto-claim pre-created employee account invite matching verified Google email
+        if (u.email && u.emailVerified) {
+          const inviteSnap = await getDocs(
+            query(collection(db, 'staff_invites'), where('email', '==', u.email.toLowerCase()))
+          );
+          const matchingDoc = inviteSnap.docs.find((d) => {
+            const inv = d.data() as StaffInvite;
+            return inv.active !== false;
+          });
+          if (matchingDoc) {
+            const inv = matchingDoc.data() as StaffInvite;
+            const claimedPerms = resolveEffectivePermissions(inv.role, inv.permissions);
+            await setDoc(doc(db, 'admins', u.uid), {
+              email: u.email,
+              displayName: (inv.displayName || u.displayName || u.email.split('@')[0]).slice(0, 80),
+              role: inv.role,
+              permissions: claimedPerms,
+              active: true,
+              inviteId: matchingDoc.id,
+              createdAt: serverTimestamp(),
+            });
+            setStaffRole(inv.role);
+            setStaffPermissions(claimedPerms);
             return;
           }
         }
         setStaffRole(null);
+        setStaffPermissions(null);
       } catch {
         setStaffRole(null);
+        setStaffPermissions(null);
       }
     });
     return () => unsubAuth();
@@ -231,18 +386,20 @@ export default function App() {
             'BlueWave Café',
             'FRESHLY · PREMIER BEVERIDGE CO.',
             'FRESHLY PREMIER BEVERIDGE CO.',
+            'Freshly Premier Beveridge Co',
           ]);
           const legacyFooters = new Set([
             '',
             'FRESHLY · PREMIER BEVERIDGE CO. — Good Drinks... Good Mood',
+            'Freshly Premier Beveridge Co — Good Drinks... Good Mood',
           ]);
           setSettings({
             ...raw,
             cafeName: legacyNames.has((raw.cafeName || '').trim())
-              ? 'Freshly Premier Beveridge Co'
+              ? 'FRESHLY · Premier Beveridge Co'
               : raw.cafeName,
             receiptFooter: legacyFooters.has((raw.receiptFooter || '').trim())
-              ? 'Freshly Premier Beveridge Co — Good Drinks... Good Mood'
+              ? 'FRESHLY · Premier Beveridge Co — Good Drinks... Good Mood'
               : raw.receiptFooter,
           });
         }
@@ -396,7 +553,14 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'inventory')
     );
 
-    const canSeeShifts = staffRole === 'owner' || staffRole === 'manager' || staffRole === 'cashier';
+    const resolvedPerms = staffPermissions ?? resolveEffectivePermissions(staffRole);
+    const canSeeShifts = staffRole === 'owner' || staffRole === 'manager' || staffRole === 'cashier' || resolvedPerms.shifts;
+    const canSeeExpenses = staffRole === 'owner' || staffRole === 'manager' || staffRole === 'cashier' || resolvedPerms.expenses;
+    const canSeeCustody = staffRole === 'owner' || staffRole === 'manager' || staffRole === 'cashier' || resolvedPerms.custody;
+    const canSeeBackups = staffRole === 'owner' || staffRole === 'manager' || resolvedPerms.backups;
+    const canSeeStaffAdmin = staffRole === 'owner' || staffRole === 'manager' || resolvedPerms.staff;
+    const canSeeAdminTickets = staffRole === 'owner' || staffRole === 'manager';
+
     const unsubShifts = canSeeShifts
       ? onSnapshot(
           query(collection(db, 'shifts'), orderBy('openedAt', 'desc')),
@@ -407,8 +571,7 @@ export default function App() {
         )
       : () => {};
 
-    const canSeeAdminCollections = staffRole === 'owner' || staffRole === 'manager';
-    const unsubBackups = canSeeAdminCollections
+    const unsubBackups = canSeeBackups
       ? onSnapshot(
           query(collection(db, 'backups'), orderBy('createdAt', 'desc')),
           (snap) => {
@@ -418,7 +581,7 @@ export default function App() {
         )
       : () => {};
 
-    const unsubTickets = canSeeAdminCollections
+    const unsubTickets = canSeeAdminTickets
       ? onSnapshot(
           query(collection(db, 'support_tickets'), orderBy('createdAt', 'desc')),
           (snap) => {
@@ -428,7 +591,7 @@ export default function App() {
         )
       : () => {};
 
-    const unsubStaff = canSeeAdminCollections
+    const unsubStaff = canSeeStaffAdmin
       ? onSnapshot(
           collection(db, 'admins'),
           (snap) => {
@@ -438,7 +601,17 @@ export default function App() {
         )
       : () => {};
 
-    const unsubAudit = canSeeAdminCollections
+    const unsubInvites = canSeeStaffAdmin
+      ? onSnapshot(
+          collection(db, 'staff_invites'),
+          (snap) => {
+            setStaffInvites(snap.docs.map((d) => ({ ...(d.data() as StaffInvite), id: d.id })));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'staff_invites')
+        )
+      : () => {};
+
+    const unsubAudit = canSeeStaffAdmin
       ? onSnapshot(
           query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc')),
           (snap) => {
@@ -448,13 +621,23 @@ export default function App() {
         )
       : () => {};
 
-    const unsubExpenses = canSeeShifts
+    const unsubExpenses = canSeeExpenses
       ? onSnapshot(
           query(collection(db, 'expenses'), orderBy('date', 'desc')),
           (snap) => {
             setExpenses(snap.docs.map((d) => ({ ...(d.data() as ExpenseItem), id: d.id })));
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'expenses')
+        )
+      : () => {};
+
+    const unsubCustody = canSeeCustody
+      ? onSnapshot(
+          query(collection(db, 'custody'), orderBy('date', 'desc')),
+          (snap) => {
+            setCustodyRecords(snap.docs.map((d) => ({ ...(d.data() as CustodyRecord), id: d.id })));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'custody')
         )
       : () => {};
 
@@ -465,10 +648,12 @@ export default function App() {
       unsubBackups();
       unsubTickets();
       unsubStaff();
+      unsubInvites();
       unsubAudit();
       unsubExpenses();
+      unsubCustody();
     };
-  }, [staffRole, settings.cafeName, settings.soundAlertsEnabled, t.roomLabel]);
+  }, [staffRole, staffPermissions, settings.cafeName, settings.soundAlertsEnabled, t.roomLabel]);
 
   const syncOfflineQueue = async () => {
     const queue = getOfflineQueue();
@@ -517,6 +702,23 @@ export default function App() {
             notes: (ex.notes || '').slice(0, 300),
             date: ex.date.slice(0, 30),
             createdBy: (ex.createdBy || user?.email || 'staff').slice(0, 120),
+            createdAt: serverTimestamp(),
+          });
+          removeOfflineAction(action.id);
+          syncedCount += 1;
+        } else if (action.type === 'custody') {
+          if (!isStaff) continue;
+          const cu = action.payload;
+          await setDoc(doc(db, 'custody', cu.id), {
+            title: cu.title.slice(0, 120),
+            holderName: cu.holderName.slice(0, 80),
+            amount: cu.amount,
+            spentAmount: cu.spentAmount,
+            currency: cu.currency,
+            status: cu.status,
+            date: cu.date.slice(0, 30),
+            notes: (cu.notes || '').slice(0, 300),
+            createdBy: (cu.createdBy || user?.email || 'staff').slice(0, 120),
             createdAt: serverTimestamp(),
           });
           removeOfflineAction(action.id);
@@ -1147,6 +1349,117 @@ export default function App() {
     }
   };
 
+  const handleSaveCustody = async (custody: CustodyRecord, isNew: boolean) => {
+    const custId = custody.id || `cust_${Date.now()}`;
+    const cleanCustody: CustodyRecord = {
+      ...custody,
+      id: custId,
+      title: custody.title.trim().slice(0, 120),
+      holderName: custody.holderName.trim().slice(0, 80),
+      amount: Math.max(0, Number(custody.amount) || 0),
+      spentAmount: Math.max(0, Number(custody.spentAmount) || 0),
+      notes: (custody.notes || '').trim().slice(0, 300),
+      date: custody.date.slice(0, 30),
+      createdBy: (custody.createdBy || user?.email || 'staff').slice(0, 120),
+    };
+
+    if (isDemoMode && !isStaff) {
+      setCustodyRecords((prev) => {
+        const exists = prev.some((x) => x.id === custId);
+        return exists ? prev.map((x) => (x.id === custId ? cleanCustody : x)) : [cleanCustody, ...prev];
+      });
+      await recordAuditLog(
+        'CUSTODY_SAVE',
+        'custody',
+        custId,
+        `${cleanCustody.holderName} · ${cleanCustody.title} (${cleanCustody.amount} ${cleanCustody.currency})`
+      );
+      showToast(t.saveChanges);
+      return;
+    }
+
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (isNew && isOffline) {
+      const nextQ = enqueueOfflineAction({
+        id: custId,
+        type: 'custody',
+        createdAtMs: Date.now(),
+        payload: cleanCustody,
+      });
+      setPendingSyncCount(nextQ.length);
+      setCustodyRecords((prev) => [cleanCustody, ...prev]);
+      showToast(t.offlineSyncQueue);
+      return;
+    }
+
+    try {
+      if (isNew) {
+        await setDoc(doc(db, 'custody', custId), {
+          title: cleanCustody.title,
+          holderName: cleanCustody.holderName,
+          amount: cleanCustody.amount,
+          spentAmount: cleanCustody.spentAmount,
+          currency: cleanCustody.currency,
+          status: cleanCustody.status,
+          date: cleanCustody.date,
+          notes: cleanCustody.notes,
+          createdBy: cleanCustody.createdBy,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(doc(db, 'custody', custId), {
+          title: cleanCustody.title,
+          holderName: cleanCustody.holderName,
+          amount: cleanCustody.amount,
+          spentAmount: cleanCustody.spentAmount,
+          currency: cleanCustody.currency,
+          status: cleanCustody.status,
+          date: cleanCustody.date,
+          notes: cleanCustody.notes,
+          createdBy: cleanCustody.createdBy,
+        });
+      }
+      await recordAuditLog(
+        'CUSTODY_SAVE',
+        'custody',
+        custId,
+        `${cleanCustody.holderName} · ${cleanCustody.title} (${cleanCustody.amount} ${cleanCustody.currency})`
+      );
+      showToast(t.saveChanges);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isNew && (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network'))) {
+        const nextQ = enqueueOfflineAction({
+          id: custId,
+          type: 'custody',
+          createdAtMs: Date.now(),
+          payload: cleanCustody,
+        });
+        setPendingSyncCount(nextQ.length);
+        setCustodyRecords((prev) => [cleanCustody, ...prev]);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
+      handleFirestoreError(err, OperationType.WRITE, `custody/${custId}`);
+    }
+  };
+
+  const handleDeleteCustody = async (custody: CustodyRecord) => {
+    if (isDemoMode && !isStaff) {
+      setCustodyRecords((prev) => prev.filter((x) => x.id !== custody.id));
+      await recordAuditLog('CUSTODY_DELETE', 'custody', custody.id, `Deleted custody ${custody.title}`);
+      showToast(t.deleteItem);
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'custody', custody.id));
+      await recordAuditLog('CUSTODY_DELETE', 'custody', custody.id, `Deleted custody ${custody.title}`);
+      showToast(t.deleteItem);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `custody/${custody.id}`);
+    }
+  };
+
   const handleSaveMenuItem = async (item: MenuItem) => {
     if (isDemoMode && !isStaff) {
       setItems((prev) => {
@@ -1466,14 +1779,28 @@ export default function App() {
     }
   };
 
-  const handleSaveStaffMember = async (member: { uid: string; email: string; role: StaffRole }) => {
+  const handleSaveStaffMember = async (member: {
+    uid: string;
+    email: string;
+    displayName?: string;
+    role: StaffRole;
+    permissions?: StaffPermissions;
+    active?: boolean;
+  }) => {
+    const cleanPerms = resolveEffectivePermissions(member.role, member.permissions);
+    const cleanName = (member.displayName || member.email.split('@')[0]).trim().slice(0, 80);
+    const isActive = member.active !== false;
+
     if (isDemoMode && !isStaff) {
       setStaffMembers((prev) => {
         const exists = prev.some((m) => m.id === member.uid);
         const nextMember: StaffMember = {
           id: member.uid,
           email: member.email,
+          displayName: cleanName,
           role: member.role,
+          permissions: cleanPerms,
+          active: isActive,
           createdAt: new Date().toISOString(),
         };
         return exists ? prev.map((m) => (m.id === member.uid ? nextMember : m)) : [nextMember, ...prev];
@@ -1488,12 +1815,18 @@ export default function App() {
       if (existing) {
         await updateDoc(doc(db, 'admins', member.uid), {
           email: member.email.slice(0, 120),
+          displayName: cleanName,
           role: member.role,
+          permissions: cleanPerms,
+          active: isActive,
         });
       } else {
         await setDoc(doc(db, 'admins', member.uid), {
           email: member.email.slice(0, 120),
+          displayName: cleanName,
           role: member.role,
+          permissions: cleanPerms,
+          active: isActive,
           createdAt: serverTimestamp(),
         });
       }
@@ -1515,6 +1848,77 @@ export default function App() {
       await recordAuditLog('STAFF_ROLE_REMOVE', 'admin', uid, `Removed staff ${uid}`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `admins/${uid}`);
+    }
+  };
+
+  const handleSaveStaffInvite = async (
+    invite: Omit<StaffInvite, 'id' | 'createdAt' | 'createdBy'> & { id?: string }
+  ) => {
+    const inviteId = invite.id || `inv_${Date.now()}`;
+    const isExisting = Boolean(invite.id && staffInvites.some((i) => i.id === invite.id));
+    const cleanPerms = resolveEffectivePermissions(invite.role, invite.permissions);
+    const cleanEmail = invite.email.trim().toLowerCase().slice(0, 120);
+    const cleanName = invite.displayName.trim().slice(0, 80);
+    const createdBy = (user?.email || 'owner').slice(0, 120);
+
+    if (isDemoMode && !isStaff) {
+      const localInvite: StaffInvite = {
+        id: inviteId,
+        email: cleanEmail,
+        displayName: cleanName,
+        role: invite.role,
+        permissions: cleanPerms,
+        active: invite.active,
+        createdBy,
+        createdAt: new Date().toISOString(),
+      };
+      setStaffInvites((prev) =>
+        isExisting ? prev.map((i) => (i.id === inviteId ? localInvite : i)) : [localInvite, ...prev]
+      );
+      await recordAuditLog('STAFF_INVITE_SAVE', 'staff_invite', inviteId, `${cleanName} (${cleanEmail})`);
+      showToast(t.saveChanges);
+      return;
+    }
+
+    try {
+      if (isExisting) {
+        await updateDoc(doc(db, 'staff_invites', inviteId), {
+          email: cleanEmail,
+          displayName: cleanName,
+          role: invite.role,
+          permissions: cleanPerms,
+          active: invite.active,
+          createdBy,
+        });
+      } else {
+        await setDoc(doc(db, 'staff_invites', inviteId), {
+          email: cleanEmail,
+          displayName: cleanName,
+          role: invite.role,
+          permissions: cleanPerms,
+          active: invite.active,
+          createdBy,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await recordAuditLog('STAFF_INVITE_SAVE', 'staff_invite', inviteId, `${cleanName} (${cleanEmail})`);
+      showToast(t.saveChanges);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `staff_invites/${inviteId}`);
+    }
+  };
+
+  const handleDeleteStaffInvite = async (id: string) => {
+    if (isDemoMode && !isStaff) {
+      setStaffInvites((prev) => prev.filter((i) => i.id !== id));
+      await recordAuditLog('STAFF_INVITE_DELETE', 'staff_invite', id, `Removed invite ${id}`);
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'staff_invites', id));
+      await recordAuditLog('STAFF_INVITE_DELETE', 'staff_invite', id, `Removed invite ${id}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `staff_invites/${id}`);
     }
   };
 
@@ -1559,19 +1963,36 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Brand Crest & Wordmark */}
           <button
-            onClick={() => setRoute('menu')}
-            className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial cursor-pointer"
+            onClick={() => navigateTo('menu')}
+            className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial cursor-pointer text-start"
           >
-            <CoastalLogo variant="goldCrest" palette={settings.logoPalette} size={32} />
-            <span className="text-sm sm:text-base font-extrabold tracking-wide text-[#F7D774] truncate">
-              {settings.cafeName || t.brandFallback}
-            </span>
+            <CoastalLogo
+              variant="goldCrest"
+              palette={settings.logoPalette}
+              logoUrl={settings.logoUrl}
+              size={34}
+            />
+            <div className="min-w-0 leading-tight">
+              <div
+                className="font-pacifico text-lg sm:text-xl font-normal tracking-wide truncate"
+                style={{
+                  background: 'linear-gradient(180deg, #FFF7D1 0%, #F2C357 60%, #D49B2A 100%)',
+                  WebkitBackgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                }}
+              >
+                FRESHLY
+              </div>
+              <div className="text-[9px] sm:text-[10px] font-bold tracking-[0.14em] text-[#FFE59B]/90 uppercase truncate">
+                Premier Beveridge Co
+              </div>
+            </div>
           </button>
 
           {/* Zone 2: Customer-First Clean Navigation (Desktop) */}
           <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-sky-100/90">
             <button
-              onClick={() => setRoute('menu')}
+              onClick={() => navigateTo('menu')}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                 route === 'menu'
                   ? 'border-[#F7D774] text-[#F7D774]'
@@ -1581,7 +2002,7 @@ export default function App() {
               {t.navMenu}
             </button>
             <button
-              onClick={() => setRoute('tracker')}
+              onClick={() => navigateTo('tracker')}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                 route === 'tracker'
                   ? 'border-[#F7D774] text-[#F7D774]'
@@ -1591,7 +2012,7 @@ export default function App() {
               {t.navTracker}
             </button>
             <button
-              onClick={() => setRoute('support')}
+              onClick={() => navigateTo('support')}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                 route === 'support'
                   ? 'border-[#F7D774] text-[#F7D774]'
@@ -1661,7 +2082,7 @@ export default function App() {
             </div>
 
             <button
-              onClick={() => setRoute(route === 'admin' ? 'menu' : 'admin')}
+              onClick={() => navigateTo(route === 'admin' ? 'menu' : 'admin')}
               title={t.navAdmin}
               aria-label={t.navAdmin}
               className={`min-h-[34px] sm:min-h-[36px] min-w-[34px] sm:min-w-[36px] px-2.5 rounded-full border flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
@@ -1682,6 +2103,7 @@ export default function App() {
         {(route === 'menu' || route === 'tracker') && (
           <CustomerMenuView
             lang={lang}
+            onLanguageChange={setLang}
             currency={currency}
             onCurrencyChange={setCurrency}
             settings={settings}
@@ -1697,11 +2119,13 @@ export default function App() {
             onSubmitReview={handleSubmitReview}
             onOpenReceipt={(o) => setReceiptOrder(o)}
             subView={route === 'tracker' ? 'tracker' : 'menu'}
-            onChangeSubView={(v) => setRoute(v)}
+            onChangeSubView={(v) => navigateTo(v)}
             alertsEnabled={alertsEnabled}
             onEnableAlerts={handleEnableAlerts}
             openCartSignal={openCartSignal}
             openQrSignal={openQrSignal}
+            closeModalSignal={closeModalSignal}
+            onModalStateChange={setMenuModalOpen}
             onCartCountChange={setCartCount}
           />
         )}
@@ -1727,6 +2151,7 @@ export default function App() {
               deals={deals}
               backups={backups}
               expenses={expenses}
+              custodyRecords={custodyRecords}
               pendingSyncCount={pendingSyncCount}
               onSyncOfflineQueue={syncOfflineQueue}
               isAdmin={isStaff}
@@ -1735,6 +2160,7 @@ export default function App() {
               userEmail={user?.email || null}
               userUid={user?.uid || null}
               staffMembers={staffMembers}
+              staffInvites={staffInvites}
               shifts={shifts}
               auditLogs={auditLogs}
               onSignIn={async () => {
@@ -1754,6 +2180,8 @@ export default function App() {
               onDeleteOrder={handleDeleteOrder}
               onSaveExpense={handleSaveExpense}
               onDeleteExpense={handleDeleteExpense}
+              onSaveCustody={handleSaveCustody}
+              onDeleteCustody={handleDeleteCustody}
               onSaveMenuItem={handleSaveMenuItem}
               onDeleteMenuItem={handleDeleteMenuItem}
               onSaveInventoryItem={handleSaveInventoryItem}
@@ -1766,8 +2194,10 @@ export default function App() {
               onCloseShift={handleCloseShift}
               onSaveStaffMember={handleSaveStaffMember}
               onDeleteStaffMember={handleDeleteStaffMember}
+              onSaveStaffInvite={handleSaveStaffInvite}
+              onDeleteStaffInvite={handleDeleteStaffInvite}
               onOpenReceipt={(o) => setReceiptOrder(o)}
-              onBackToMenu={() => setRoute('menu')}
+              onBackToMenu={() => navigateTo('menu')}
               externalEditingOrder={externalEditingOrder}
               onClearExternalEditingOrder={() => setExternalEditingOrder(null)}
             />
@@ -1803,7 +2233,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setRoute('menu');
+                navigateTo('menu');
                 if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold transition-colors cursor-pointer ${
@@ -1817,7 +2247,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setRoute('menu');
+                navigateTo('menu');
                 setOpenCartSignal((n) => n + 1);
               }}
               className="relative min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold text-sky-100/85 hover:text-[#FCE588] border-s border-[#D49B2A]/25 transition-colors cursor-pointer"
@@ -1835,7 +2265,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setRoute('tracker')}
+              onClick={() => navigateTo('tracker')}
               className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold border-s border-[#D49B2A]/25 transition-colors cursor-pointer ${
                 route === 'tracker' ? 'text-[#FCE588]' : 'text-sky-100/80 hover:text-[#FCE588]'
               }`}
@@ -1846,7 +2276,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setRoute('support')}
+              onClick={() => navigateTo('support')}
               className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 text-[10px] sm:text-xs font-semibold border-s border-[#D49B2A]/25 transition-colors cursor-pointer ${
                 route === 'support' ? 'text-[#FCE588]' : 'text-sky-100/80 hover:text-[#FCE588]'
               }`}
@@ -1858,7 +2288,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setRoute('menu');
+                navigateTo('menu');
                 setOpenQrSignal((n) => n + 1);
               }}
               className="shrink-0 ms-0.5 sm:ms-2 px-2.5 sm:px-4 py-2 rounded-xl bg-gradient-to-b from-[#FCE588] via-[#E8BA4A] to-[#C88E22] text-[#05384C] border border-[#FFF2B2] shadow-md hover:brightness-105 transition-all flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap cursor-pointer"
@@ -1882,7 +2312,7 @@ export default function App() {
               (isStaff || isDemoMode) && effectiveRole !== 'barista'
                 ? (ord) => {
                     setExternalEditingOrder(ord);
-                    setRoute('admin');
+                    navigateTo('admin');
                   }
                 : undefined
             }

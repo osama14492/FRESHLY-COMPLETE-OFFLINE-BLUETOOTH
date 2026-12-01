@@ -33,7 +33,7 @@ export function buildEscPosReceiptBytes(order: CafeOrder, settings: CafeSettings
   bytes.push(ESC, 0x61, 0x01);
   bytes.push(ESC, 0x45, 0x01);
   bytes.push(GS, 0x21, 0x11);
-  bytes.push(...encodeAsciiLine(settings.cafeName || 'Freshly Premier Beveridge Co'));
+  bytes.push(...encodeAsciiLine(settings.cafeName || 'FRESHLY · Premier Beveridge Co'));
   bytes.push(GS, 0x21, 0x00);
   bytes.push(ESC, 0x45, 0x00);
   if (settings.tagline) {

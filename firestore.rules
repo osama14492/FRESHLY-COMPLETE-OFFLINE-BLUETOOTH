@@ -28,26 +28,52 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isOwnerEmail() {
+      return isVerified() && request.auth.token.email == 'okamel441@gmail.com';
+    }
+
+    function hasAdminDoc() {
+      return isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function isActiveAdminDoc(docData) {
+      return !('active' in docData) || docData.active == true;
+    }
+
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email == 'okamel441@gmail.com' ||
-        (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'manager'])
+      return isOwnerEmail() || (
+        hasAdminDoc() && isActiveAdminDoc(adminDoc()) && adminDoc().role in ['owner', 'manager']
       );
     }
 
     function isStaff() {
-      return isVerified() && (
-        request.auth.token.email == 'okamel441@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isOwnerEmail() || (hasAdminDoc() && isActiveAdminDoc(adminDoc()));
     }
 
     function isCashierOrAbove() {
-      return isVerified() && (
-        request.auth.token.email == 'okamel441@gmail.com' ||
-        (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'manager', 'cashier'])
+      return isOwnerEmail() || (
+        hasAdminDoc() && isActiveAdminDoc(adminDoc()) && adminDoc().role in ['owner', 'manager', 'cashier']
+      );
+    }
+
+    function hasPerm(permKey) {
+      return isOwnerEmail() || (
+        hasAdminDoc() &&
+        isActiveAdminDoc(adminDoc()) &&
+        (
+          ('permissions' in adminDoc() && adminDoc().permissions is map && permKey in adminDoc().permissions)
+            ? adminDoc().permissions[permKey] == true
+            : (
+              permKey == 'orders' ||
+              (permKey in ['pos', 'expenses', 'custody', 'analytics', 'shifts'] && adminDoc().role in ['owner', 'manager', 'cashier']) ||
+              (permKey == 'inventory' && adminDoc().role in ['owner', 'manager', 'barista']) ||
+              (adminDoc().role in ['owner', 'manager'])
+            )
+        )
       );
     }
 
@@ -61,7 +87,7 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'cafeName', 'tagline', 'logoPalette', 'defaultCurrency',
         'rateEgpPerUsd', 'rateEurPerUsd', 'taxPercent', 'serviceFeePercent',
-        'tableCount', 'thermalWidth', 'receiptFooter', 'soundAlertsEnabled', 'updatedAt'
+        'tableCount', 'thermalWidth', 'receiptFooter', 'soundAlertsEnabled', 'logoUrl', 'updatedAt'
       ])
       && data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 80
       && data.tagline is string && data.tagline.size() <= 160
@@ -75,6 +101,7 @@ service cloud.firestore {
       && data.thermalWidth in ['58mm', '80mm']
       && data.receiptFooter is string && data.receiptFooter.size() <= 200
       && data.soundAlertsEnabled is bool
+      && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 350000))
       && data.updatedAt is timestamp;
     }
 
@@ -200,7 +227,7 @@ service cloud.firestore {
         'messageAr', 'messageEn', 'discountPercent', 'promoCode', 'active', 'createdAt'
       ]) && data.keys().hasOnly([
         'titleAr', 'titleEn', 'titleFr', 'titleDe', 'titleRu',
-        'messageAr', 'messageEn', 'discountPercent', 'promoCode', 'active', 'createdAt'
+        'messageAr', 'messageEn', 'discountPercent', 'promoCode', 'active', 'validDate', 'createdAt'
       ])
       && data.titleAr is string && data.titleAr.size() >= 1 && data.titleAr.size() <= 100
       && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 100
@@ -212,6 +239,7 @@ service cloud.firestore {
       && data.discountPercent is number && data.discountPercent >= 1 && data.discountPercent <= 90
       && data.promoCode is string && data.promoCode.size() >= 1 && data.promoCode.size() <= 24
       && data.active is bool
+      && (!('validDate' in data) || (data.validDate is string && data.validDate.size() <= 30))
       && data.createdAt is timestamp;
     }
 
@@ -237,11 +265,46 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    function isValidPermissionsMap(perms) {
+      return perms is map && perms.keys().hasOnly([
+        'pos', 'orders', 'expenses', 'custody', 'menu', 'inventory',
+        'analytics', 'shifts', 'deals', 'backups', 'settings', 'staff'
+      ])
+      && (!('pos' in perms) || perms.pos is bool)
+      && (!('orders' in perms) || perms.orders is bool)
+      && (!('expenses' in perms) || perms.expenses is bool)
+      && (!('custody' in perms) || perms.custody is bool)
+      && (!('menu' in perms) || perms.menu is bool)
+      && (!('inventory' in perms) || perms.inventory is bool)
+      && (!('analytics' in perms) || perms.analytics is bool)
+      && (!('shifts' in perms) || perms.shifts is bool)
+      && (!('deals' in perms) || perms.deals is bool)
+      && (!('backups' in perms) || perms.backups is bool)
+      && (!('settings' in perms) || perms.settings is bool)
+      && (!('staff' in perms) || perms.staff is bool);
+    }
+
     function isValidAdminUser(data) {
       return data.keys().hasAll(['email', 'role', 'createdAt'])
-      && data.keys().hasOnly(['email', 'role', 'createdAt'])
+      && data.keys().hasOnly(['email', 'role', 'createdAt', 'displayName', 'active', 'permissions', 'inviteId'])
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
       && data.role in ['owner', 'manager', 'cashier', 'barista']
+      && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
+      && (!('active' in data) || data.active is bool)
+      && (!('permissions' in data) || isValidPermissionsMap(data.permissions))
+      && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128))
+      && data.createdAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'permissions', 'active', 'createdBy', 'createdAt'])
+      && data.keys().hasOnly(['email', 'displayName', 'role', 'permissions', 'active', 'createdBy', 'createdAt'])
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+      && data.role in ['owner', 'manager', 'cashier', 'barista']
+      && isValidPermissionsMap(data.permissions)
+      && data.active is bool
+      && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120
       && data.createdAt is timestamp;
     }
 
@@ -306,6 +369,24 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    function isValidCustody(data) {
+      return data.keys().hasAll([
+        'title', 'holderName', 'amount', 'spentAmount', 'currency', 'status', 'date', 'notes', 'createdBy', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'title', 'holderName', 'amount', 'spentAmount', 'currency', 'status', 'date', 'notes', 'createdBy', 'createdAt'
+      ])
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.holderName is string && data.holderName.size() >= 1 && data.holderName.size() <= 80
+      && data.amount is number && data.amount >= 0 && data.amount <= 10000000
+      && data.spentAmount is number && data.spentAmount >= 0 && data.spentAmount <= 10000000
+      && data.currency in ['EGP', 'EUR', 'USD']
+      && data.status in ['active', 'settled']
+      && data.date is string && data.date.size() <= 30
+      && data.notes is string && data.notes.size() <= 300
+      && data.createdBy is string && data.createdBy.size() <= 120
+      && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /test/connection {
@@ -314,10 +395,10 @@ service cloud.firestore {
 
     match /cafe_settings/{settingId} {
       allow get: if isValidId(settingId);
-      allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(settingId) && isValidCafeSettings(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(settingId) && isValidCafeSettings(incoming()) && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(settingId);
+      allow list: if isAdmin() || hasPerm('settings');
+      allow create: if (isAdmin() || hasPerm('settings')) && isValidId(settingId) && isValidCafeSettings(incoming()) && incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || hasPerm('settings')) && isValidId(settingId) && isValidCafeSettings(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if (isAdmin() || hasPerm('settings')) && isValidId(settingId);
     }
 
     match /menu_categories/{categoryId} {
@@ -331,9 +412,9 @@ service cloud.firestore {
     match /menu_items/{itemId} {
       allow get: if isValidId(itemId);
       allow list: if isStaff() || resource.data.priceUsd >= 0;
-      allow create: if isAdmin() && isValidId(itemId) && isValidMenuItem(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(itemId) && isValidMenuItem(incoming()) && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(itemId);
+      allow create: if (isAdmin() || hasPerm('menu')) && isValidId(itemId) && isValidMenuItem(incoming()) && incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || hasPerm('menu')) && isValidId(itemId) && isValidMenuItem(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if (isAdmin() || hasPerm('menu')) && isValidId(itemId);
     }
 
     match /reviews/{reviewId} {
@@ -360,7 +441,7 @@ service cloud.firestore {
             )
           ) ||
           (
-            isCashierOrAbove()
+            (isCashierOrAbove() || hasPerm('pos') || hasPerm('orders'))
             && incoming().createdAt is timestamp
           )
         );
@@ -371,7 +452,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-          (isCashierOrAbove() && (
+          ((isCashierOrAbove() || hasPerm('pos') || hasPerm('orders')) && (
             (incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt', 'notes'])) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
               'items', 'subtotal', 'taxAmount', 'serviceAmount', 'totalAmount',
@@ -380,31 +461,31 @@ service cloud.firestore {
             ])
           ))
         );
-      allow delete: if isCashierOrAbove() && isValidId(orderId);
+      allow delete: if (isCashierOrAbove() || hasPerm('orders')) && isValidId(orderId);
     }
 
     match /inventory/{ingredientId} {
       allow get: if isStaff() && isValidId(ingredientId);
       allow list: if isStaff();
-      allow create: if isAdmin() && isValidId(ingredientId) && isValidInventoryItem(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isStaff() && isValidId(ingredientId) && isValidInventoryItem(incoming()) && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(ingredientId);
+      allow create: if (isAdmin() || hasPerm('inventory')) && isValidId(ingredientId) && isValidInventoryItem(incoming()) && incoming().updatedAt == request.time;
+      allow update: if (isStaff() || hasPerm('inventory')) && isValidId(ingredientId) && isValidInventoryItem(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if (isAdmin() || hasPerm('inventory')) && isValidId(ingredientId);
     }
 
     match /deals/{dealId} {
       allow get: if isValidId(dealId);
       allow list: if isStaff() || resource.data.discountPercent >= 1;
-      allow create: if isAdmin() && isValidId(dealId) && isValidDeal(incoming()) && incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(dealId) && isValidDeal(incoming()) && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(dealId);
+      allow create: if (isAdmin() || hasPerm('deals')) && isValidId(dealId) && isValidDeal(incoming()) && incoming().createdAt == request.time;
+      allow update: if (isAdmin() || hasPerm('deals')) && isValidId(dealId) && isValidDeal(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if (isAdmin() || hasPerm('deals')) && isValidId(dealId);
     }
 
     match /backups/{backupId} {
-      allow get: if isAdmin() && isValidId(backupId);
-      allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(backupId) && isValidBackup(incoming()) && incoming().createdAt == request.time;
+      allow get: if (isAdmin() || hasPerm('backups')) && isValidId(backupId);
+      allow list: if isAdmin() || hasPerm('backups');
+      allow create: if (isAdmin() || hasPerm('backups')) && isValidId(backupId) && isValidBackup(incoming()) && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isAdmin() && isValidId(backupId);
+      allow delete: if (isAdmin() || hasPerm('backups')) && isValidId(backupId);
     }
 
     match /support_tickets/{ticketId} {
@@ -416,23 +497,47 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(uid);
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin() || hasPerm('staff'));
+      allow list: if isAdmin() || hasPerm('staff');
+      allow create: if (
+        (isAdmin() || hasPerm('staff')) && isValidId(uid) && isValidAdminUser(incoming()) && incoming().createdAt == request.time
+      ) || (
+        isVerified() && request.auth.uid == uid && isValidId(uid) && isValidAdminUser(incoming())
+        && incoming().createdAt == request.time
+        && ('inviteId' in incoming()) && isValidId(incoming().inviteId)
+        && exists(/databases/$(database)/documents/staff_invites/$(incoming().inviteId))
+        && get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.active == true
+        && get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.email == request.auth.token.email
+        && incoming().email == request.auth.token.email
+        && incoming().role == get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.role
+        && incoming().permissions == get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.permissions
+      );
+      allow update: if (isAdmin() || hasPerm('staff')) && isValidId(uid) && isValidAdminUser(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if (isAdmin() || hasPerm('staff')) && isValidId(uid);
+    }
+
+    match /staff_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isAdmin() || hasPerm('staff') ||
+        (isVerified() && resource.data.active == true && resource.data.email == request.auth.token.email)
+      );
+      allow list: if isAdmin() || hasPerm('staff') ||
+        (isVerified() && resource.data.email == request.auth.token.email);
+      allow create: if (isAdmin() || hasPerm('staff')) && isValidId(inviteId) && isValidStaffInvite(incoming()) && incoming().createdAt == request.time;
+      allow update: if (isAdmin() || hasPerm('staff')) && isValidId(inviteId) && isValidStaffInvite(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if (isAdmin() || hasPerm('staff')) && isValidId(inviteId);
     }
 
     match /shifts/{shiftId} {
-      allow get: if isCashierOrAbove() && isValidId(shiftId);
-      allow list: if isCashierOrAbove();
-      allow create: if isCashierOrAbove()
+      allow get: if (isCashierOrAbove() || hasPerm('shifts')) && isValidId(shiftId);
+      allow list: if isCashierOrAbove() || hasPerm('shifts');
+      allow create: if (isCashierOrAbove() || hasPerm('shifts'))
         && isValidId(shiftId)
         && isValidShiftReport(incoming())
         && incoming().status == 'open'
         && incoming().openedAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isCashierOrAbove()
+      allow update: if (isCashierOrAbove() || hasPerm('shifts'))
         && isValidId(shiftId)
         && isValidShiftReport(incoming())
         && existing().status != 'closed'
@@ -445,12 +550,12 @@ service cloud.firestore {
           'totalOrders', 'totalConvertedEgp', 'totalsByCurrency',
           'totalsByPayment', 'notes', 'status', 'closedAtIso', 'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(shiftId);
+      allow delete: if (isAdmin() || hasPerm('shifts')) && isValidId(shiftId);
     }
 
     match /audit_logs/{logId} {
-      allow get: if isAdmin() && isValidId(logId);
-      allow list: if isAdmin();
+      allow get: if (isAdmin() || hasPerm('staff')) && isValidId(logId);
+      allow list: if isAdmin() || hasPerm('staff');
       allow create: if isStaff()
         && isValidId(logId)
         && isValidAuditLog(incoming())
@@ -459,11 +564,19 @@ service cloud.firestore {
     }
 
     match /expenses/{expenseId} {
-      allow get: if isCashierOrAbove() && isValidId(expenseId);
-      allow list: if isCashierOrAbove();
-      allow create: if isCashierOrAbove() && isValidId(expenseId) && isValidExpense(incoming()) && incoming().createdAt == request.time;
-      allow update: if isCashierOrAbove() && isValidId(expenseId) && isValidExpense(incoming()) && incoming().createdAt == existing().createdAt;
-      allow delete: if isCashierOrAbove() && isValidId(expenseId);
+      allow get: if (isCashierOrAbove() || hasPerm('expenses')) && isValidId(expenseId);
+      allow list: if isCashierOrAbove() || hasPerm('expenses');
+      allow create: if (isCashierOrAbove() || hasPerm('expenses')) && isValidId(expenseId) && isValidExpense(incoming()) && incoming().createdAt == request.time;
+      allow update: if (isCashierOrAbove() || hasPerm('expenses')) && isValidId(expenseId) && isValidExpense(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if (isCashierOrAbove() || hasPerm('expenses')) && isValidId(expenseId);
+    }
+
+    match /custody/{custodyId} {
+      allow get: if (isCashierOrAbove() || hasPerm('custody')) && isValidId(custodyId);
+      allow list: if isCashierOrAbove() || hasPerm('custody');
+      allow create: if (isCashierOrAbove() || hasPerm('custody')) && isValidId(custodyId) && isValidCustody(incoming()) && incoming().createdAt == request.time;
+      allow update: if (isCashierOrAbove() || hasPerm('custody')) && isValidId(custodyId) && isValidCustody(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if (isCashierOrAbove() || hasPerm('custody')) && isValidId(custodyId);
     }
   }
 }

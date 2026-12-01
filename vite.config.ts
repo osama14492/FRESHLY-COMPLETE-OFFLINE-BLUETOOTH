@@ -8,10 +8,10 @@ import {VitePWA} from 'vite-plugin-pwa';
 export default defineConfig(() => {
   const pwaManifest = {
     id: '/',
-    name: 'Freshly Premier Beveridge Co',
-    short_name: 'Freshly',
+    name: 'FRESHLY · Premier Beveridge Co',
+    short_name: 'FRESHLY',
     description:
-      'Freshly Premier Beveridge Co — Good Drinks... Good Mood. 5-language QR ordering, smart inventory, and EGP/EUR/USD thermal billing.',
+      'FRESHLY Premier Beveridge Co — Good Drinks... Good Mood. 5-language QR ordering, smart inventory, and EGP/EUR/USD thermal billing.',
     theme_color: '#06283D',
     background_color: '#F4FAFC',
     display: 'standalone' as const,

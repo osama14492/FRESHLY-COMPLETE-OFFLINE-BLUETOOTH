@@ -84,7 +84,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
             style={{ width: settings.thermalWidth === '58mm' ? '260px' : '320px' }}
           >
             <div className="flex flex-col items-center text-center border-b border-dashed border-slate-300 pb-3">
-              <CoastalLogo palette={settings.logoPalette} size={42} />
+              <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={42} />
               <div className="mt-2 text-sm font-bold text-[#06283D]">{settings.cafeName}</div>
               <div className="text-[11px] text-slate-500">{settings.tagline}</div>
               <div className="mt-2 text-[11px] text-slate-700">

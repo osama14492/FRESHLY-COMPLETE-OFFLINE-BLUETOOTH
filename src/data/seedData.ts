@@ -14,7 +14,7 @@ export const CATEGORY_THUMBNAILS: Record<string, string> = {
   milkshake: '/freshly-images/ms_chocolate.webp',
   iced_coffee: '/freshly-images/ic_caramel.webp',
   fresh_juice: '/freshly-images/fj_orange.webp',
-  fruit_platters: '/src/assets/images/cafe_coastal_dessert_1796023592411.jpg',
+  fruit_platters: '/src/assets/images/freshly_fruit_cup_medium_1796138225798.jpg',
   matcha: '/freshly-images/mc_blueberry.webp',
   frappe: '/freshly-images/fr_caramel_cookies.webp',
   iced_tea: '/freshly-images/it_peach.webp',
@@ -29,7 +29,7 @@ export const ORIGINAL_QR_IMAGE_PATH = '/assets/aistudio/Screenshot_20261128_1059
 export const ORIGINAL_QR_URL = 'https://osama14492.github.io/FRESHLY-MENU-/';
 
 export const DEFAULT_SETTINGS: CafeSettings = {
-  cafeName: 'Freshly Premier Beveridge Co',
+  cafeName: 'FRESHLY · Premier Beveridge Co',
   tagline: 'Good Drinks... Good Mood',
   logoPalette: 'aegean',
   defaultCurrency: 'EGP',
@@ -39,8 +39,9 @@ export const DEFAULT_SETTINGS: CafeSettings = {
   serviceFeePercent: 0,
   tableCount: 20,
   thermalWidth: '80mm',
-  receiptFooter: 'Freshly Premier Beveridge Co — Good Drinks... Good Mood',
+  receiptFooter: 'FRESHLY · Premier Beveridge Co — Good Drinks... Good Mood',
   soundAlertsEnabled: true,
+  logoUrl: '',
 };
 
 export const INITIAL_CATEGORIES: MenuCategory[] = [
@@ -909,7 +910,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     "priceUsd": 6,
     "priceEgp": 300,
     "priceEur": 5.56,
-    "imageUrl": "/src/assets/images/cafe_coastal_dessert_1796023592411.jpg",
+    "imageUrl": "/src/assets/images/freshly_fruit_cup_small_1796138223881.jpg",
     "available": true,
     "featured": false,
     "prepMinutes": 6,
@@ -932,7 +933,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     "priceUsd": 9,
     "priceEgp": 450,
     "priceEur": 8.33,
-    "imageUrl": "/src/assets/images/cafe_coastal_dessert_1796023592411.jpg",
+    "imageUrl": "/src/assets/images/freshly_fruit_cup_medium_1796138225798.jpg",
     "available": true,
     "featured": false,
     "prepMinutes": 6,
@@ -955,7 +956,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     "priceUsd": 12,
     "priceEgp": 600,
     "priceEur": 11.11,
-    "imageUrl": "/src/assets/images/cafe_coastal_dessert_1796023592411.jpg",
+    "imageUrl": "/src/assets/images/freshly_fruit_cup_large_1796138225699.jpg",
     "available": true,
     "featured": false,
     "prepMinutes": 6,
@@ -2883,6 +2884,7 @@ export const INITIAL_DEALS: ExclusiveDeal[] = [
     discountPercent: 15,
     promoCode: 'FRESH15',
     active: true,
+    validDate: new Date().toISOString().slice(0, 10),
   },
 ];
 

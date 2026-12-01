@@ -61,6 +61,7 @@ interface CoastalLogoProps {
   size?: number;
   className?: string;
   variant?: 'badge' | 'goldCrest';
+  logoUrl?: string;
 }
 
 export const CoastalLogo: React.FC<CoastalLogoProps> = ({
@@ -68,7 +69,29 @@ export const CoastalLogo: React.FC<CoastalLogoProps> = ({
   size = 40,
   className = '',
   variant = 'badge',
+  logoUrl,
 }) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [logoUrl]);
+
+  if (logoUrl && logoUrl.trim() && !imgFailed) {
+    return (
+      <img
+        src={logoUrl}
+        alt="FRESHLY · Premier Beveridge Co Logo"
+        width={size}
+        height={size}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        style={{ width: size, height: size }}
+        className={`rounded-2xl object-cover shrink-0 border border-[#F5D27A]/60 bg-white/10 ${className}`}
+      />
+    );
+  }
+
   const colors = LOGO_PALETTES[palette] || LOGO_PALETTES.aegean;
   const gradId = `freshlyGrad_${palette}_${size}_${variant}`;
 

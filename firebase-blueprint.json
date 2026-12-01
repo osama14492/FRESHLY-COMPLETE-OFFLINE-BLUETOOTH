@@ -17,6 +17,7 @@
         "thermalWidth": { "type": "string", "enum": ["58mm", "80mm"] },
         "receiptFooter": { "type": "string", "maxLength": 200 },
         "soundAlertsEnabled": { "type": "boolean" },
+        "logoUrl": { "type": "string", "maxLength": 350000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -191,6 +192,7 @@
         "discountPercent": { "type": "number" },
         "promoCode": { "type": "string", "minLength": 1, "maxLength": 24 },
         "active": { "type": "boolean" },
+        "validDate": { "type": "string", "maxLength": 30 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -242,9 +244,28 @@
       "properties": {
         "email": { "type": "string", "minLength": 3, "maxLength": 120 },
         "role": { "type": "string", "enum": ["owner", "manager", "cashier", "barista"] },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "inviteId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "role", "createdAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Pre-created employee invite with role and granular permissions claimed upon Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "barista"] },
+        "permissions": { "type": "object" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "permissions", "active", "createdBy", "createdAt"]
     },
     "ShiftReport": {
       "title": "ShiftReport",
@@ -317,6 +338,24 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "category", "amount", "currency", "notes", "date", "createdBy", "createdAt"]
+    },
+    "CustodyRecord": {
+      "title": "CustodyRecord",
+      "description": "Active and historical cash custody advances and settlement records.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "holderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "spentAmount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "EUR", "USD"] },
+        "status": { "type": "string", "enum": ["active", "settled"] },
+        "date": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "holderName", "amount", "spentAmount", "currency", "status", "date", "notes", "createdBy", "createdAt"]
     }
   },
   "firestore": {
@@ -371,6 +410,14 @@
     "/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/ExpenseItem" },
       "description": "Operating expenses records."
+    },
+    "/custody/{custodyId}": {
+      "schema": { "$ref": "#/entities/CustodyRecord" },
+      "description": "Active and historical cash custody records."
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Pre-authorized employee invites claimed via verified Google Sign-In."
     }
   }
 }

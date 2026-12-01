@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Check,
+  ChevronDown,
   ClipboardList,
   CreditCard,
   Home,
@@ -79,6 +80,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
 }) => {
   const t = TRANSLATIONS[lang];
   const [selectedCat, setSelectedCat] = useState<string>('offers');
+  const [categoriesOpen, setCategoriesOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<PosCartLine[]>([]);
   const [tableNumber, setTableNumber] = useState('POS-01');
@@ -263,19 +265,19 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
         <div className="relative px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           {/* Brand Crest */}
           <div className="flex items-center gap-2.5">
-            <CoastalLogo variant="goldCrest" palette={settings.logoPalette} size={42} />
+            <CoastalLogo variant="goldCrest" palette={settings.logoPalette} logoUrl={settings.logoUrl} size={42} />
             <div>
               <div
-                className="text-xl sm:text-2xl font-extrabold tracking-wide leading-none"
+                className="font-pacifico text-xl sm:text-2xl font-normal tracking-wide leading-tight"
                 style={{
                   background: 'linear-gradient(180deg, #FFF7D1 0%, #F2C357 55%, #B87B14 100%)',
                   WebkitBackgroundClip: 'text',
                   WebkitTextFillColor: 'transparent',
                 }}
               >
-                Freshly
+                FRESHLY
               </div>
-              <div className="text-[10px] font-bold tracking-[0.14em] text-[#FFE59B]">
+              <div className="text-[10px] font-bold tracking-[0.14em] text-[#FFE59B] uppercase">
                 Premier Beveridge Co
               </div>
             </div>
@@ -329,69 +331,32 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
         </div>
       </div>
 
-      {/* Main 3-Column POS Workspace */}
+      {/* Main 2-Zone POS Workspace (Single Categories/Items Drawer Button + Expanded Catalog Grid + Cart) */}
       <div className="p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
-        {/* Column 1: Left Categories Sidebar */}
-        <aside className="lg:col-span-3 xl:col-span-2 flex lg:flex-col gap-2 overflow-x-auto lg:overflow-y-auto lg:max-h-[600px] pb-1">
-          <button
-            type="button"
-            onClick={() => setSelectedCat('offers')}
-            className={`shrink-0 min-h-[52px] px-3 py-2 rounded-2xl border-2 flex items-center gap-2.5 text-xs sm:text-sm font-extrabold transition-all cursor-pointer shadow-sm ${
-              selectedCat === 'offers'
-                ? 'bg-gradient-to-b from-[#FCE588] via-[#E8BA4A] to-[#C88E22] text-[#05293A] border-[#FFF5C8] ring-2 ring-[#FCE588]'
-                : 'bg-gradient-to-b from-[#F5D27A] to-[#D49B2A] text-[#05293A] border-[#E5B84B]'
-            }`}
-          >
-            <Star className="w-5 h-5 fill-[#05293A] shrink-0" />
-            <span className="truncate">{t.todaysOffersBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSelectedCat('all')}
-            className={`shrink-0 min-h-[46px] px-3 py-2 rounded-2xl border flex items-center gap-2.5 text-xs font-bold transition-all cursor-pointer ${
-              selectedCat === 'all'
-                ? 'bg-[#05384C] text-[#FCE588] border-[#F5D27A] shadow-md'
-                : 'bg-gradient-to-b from-[#0A5D7A] to-[#05384C] text-white border-sky-200/40 hover:brightness-110'
-            }`}
-          >
-            <LayoutGrid className="w-4 h-4 shrink-0 text-[#FCE588]" />
-            <span className="truncate">{t.allCategories}</span>
-          </button>
-
-          {categories.map((cat) => {
-            const active = selectedCat === cat.id;
-            const thumb =
-              CATEGORY_THUMBNAILS[cat.id] ||
-              items.find((i) => i.categoryId === cat.id && i.imageUrl)?.imageUrl ||
-              '/freshly-images/ic_classic.webp';
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setSelectedCat(cat.id)}
-                className={`shrink-0 min-h-[48px] px-2.5 py-1.5 rounded-2xl border flex items-center gap-2.5 text-xs font-bold transition-all cursor-pointer ${
-                  active
-                    ? 'bg-[#05384C] text-[#FCE588] border-[#F5D27A] ring-2 ring-[#F5D27A]/60 shadow-md'
-                    : 'bg-gradient-to-b from-[#0A5D7A] to-[#05384C] text-white border-sky-200/40 hover:brightness-110'
-                }`}
-              >
-                <img
-                  src={thumb}
-                  alt={getCategoryName(cat, lang)}
-                  className="w-8 h-8 rounded-lg object-cover bg-white shrink-0 border border-white/40"
-                />
-                <span className="truncate">{getCategoryName(cat, lang)}</span>
-              </button>
-            );
-          })}
-        </aside>
-
-        {/* Column 2: Search + Product Grid */}
-        <section className="lg:col-span-5 xl:col-span-6 flex flex-col gap-3">
-          {/* Search Bar + Multi-Currency Selector */}
+        {/* Catalog Section (with Single Collapsible Categories/Items Button) */}
+        <section className="lg:col-span-7 xl:col-span-8 flex flex-col gap-3">
+          {/* Toolbar: Single Categories Drawer Toggle Button + Search + Multi-Currency Selector */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[180px]">
+            <button
+              type="button"
+              onClick={() => setCategoriesOpen((prev) => !prev)}
+              className="min-h-[42px] px-3.5 rounded-xl bg-gradient-to-b from-[#08516B] to-[#042E3F] text-[#FCE588] border border-[#D49B2A]/80 text-xs sm:text-sm font-extrabold flex items-center gap-2 shadow-sm hover:brightness-110 transition-all cursor-pointer"
+            >
+              <LayoutGrid className="w-4 h-4 shrink-0" />
+              <span>
+                {(() => {
+                  if (selectedCat === 'offers') return `${t.categoriesDrawerBtn} · ${t.todaysOffersBtn}`;
+                  if (selectedCat === 'all') return `${t.categoriesDrawerBtn} · ${t.allCategories}`;
+                  const cat = categories.find((c) => c.id === selectedCat);
+                  return cat ? `${t.categoriesDrawerBtn} · ${getCategoryName(cat, lang)}` : t.categoriesDrawerBtn;
+                })()}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 shrink-0 transition-transform ${categoriesOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            <div className="relative flex-1 min-w-[170px]">
               <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3.5" />
               <input
                 type="search"
@@ -435,8 +400,75 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             )}
           </div>
 
+          {/* Collapsible Single-Button Categories & Items Drawer Panel */}
+          {categoriesOpen && (
+            <div className="rounded-2xl bg-white/95 border-2 border-[#D49B2A]/70 p-3 shadow-lg grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[300px] overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCat('offers');
+                  setCategoriesOpen(false);
+                }}
+                className={`min-h-[46px] px-3 py-2 rounded-xl border-2 flex items-center gap-2 text-xs font-extrabold transition-all cursor-pointer ${
+                  selectedCat === 'offers'
+                    ? 'bg-gradient-to-b from-[#FCE588] via-[#E8BA4A] to-[#C88E22] text-[#05293A] border-[#FFF5C8]'
+                    : 'bg-gradient-to-b from-[#F5D27A] to-[#D49B2A] text-[#05293A] border-[#E5B84B]'
+                }`}
+              >
+                <Star className="w-4 h-4 fill-[#05293A] shrink-0" />
+                <span className="truncate">{t.todaysOffersBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCat('all');
+                  setCategoriesOpen(false);
+                }}
+                className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center gap-2 text-xs font-bold transition-all cursor-pointer ${
+                  selectedCat === 'all'
+                    ? 'bg-[#05384C] text-[#FCE588] border-[#F5D27A] shadow-sm'
+                    : 'bg-gradient-to-b from-[#0A5D7A] to-[#05384C] text-white border-sky-200/40 hover:brightness-110'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4 shrink-0 text-[#FCE588]" />
+                <span className="truncate">{t.allCategories}</span>
+              </button>
+
+              {categories.map((cat) => {
+                const active = selectedCat === cat.id;
+                const thumb =
+                  CATEGORY_THUMBNAILS[cat.id] ||
+                  items.find((i) => i.categoryId === cat.id && i.imageUrl)?.imageUrl ||
+                  '/freshly-images/ic_classic.webp';
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCat(cat.id);
+                      setCategoriesOpen(false);
+                    }}
+                    className={`min-h-[46px] px-2.5 py-1.5 rounded-xl border flex items-center gap-2 text-xs font-bold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#05384C] text-[#FCE588] border-[#F5D27A] ring-2 ring-[#F5D27A]/60'
+                        : 'bg-gradient-to-b from-[#0A5D7A] to-[#05384C] text-white border-sky-200/40 hover:brightness-110'
+                    }`}
+                  >
+                    <img
+                      src={thumb}
+                      alt={getCategoryName(cat, lang)}
+                      className="w-7 h-7 rounded-lg object-cover bg-white shrink-0 border border-white/40"
+                    />
+                    <span className="truncate">{getCategoryName(cat, lang)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Product Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 max-h-[545px] overflow-y-auto pe-0.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5 max-h-[545px] overflow-y-auto pe-0.5">
             {fallbackOffers.map((item) => {
               const price = getItemPriceInCurrency(item, currency, settings);
               const inCart = cart.find((l) => l.item.id === item.id);
@@ -476,10 +508,10 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
           </div>
         </section>
 
-        {/* Column 3: Right "Current Order" Cart Panel */}
+        {/* Right "Current Order" Cart Panel */}
         <aside
           id="pos-current-order"
-          className="lg:col-span-4 xl:col-span-4 rounded-2xl overflow-hidden bg-white border-2 border-[#08516B]/40 shadow-lg flex flex-col"
+          className="lg:col-span-5 xl:col-span-4 rounded-2xl overflow-hidden bg-white border-2 border-[#08516B]/40 shadow-lg flex flex-col"
         >
           {/* Header */}
           <div className="bg-gradient-to-b from-[#08516B] to-[#05384C] text-white px-4 py-3 flex items-center justify-between gap-2">

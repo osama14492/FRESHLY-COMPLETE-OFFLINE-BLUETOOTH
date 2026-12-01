@@ -21,6 +21,10 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  .font-pacifico {
+    font-family: 'Pacifico', 'Outfit', cursive;
+  }
 }
 
 .tabular-nums {

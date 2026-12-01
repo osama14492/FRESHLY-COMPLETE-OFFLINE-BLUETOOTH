@@ -1,4 +1,4 @@
-import { CafeOrder, ExpenseItem } from '../types/cafe';
+import { CafeOrder, CustodyRecord, ExpenseItem } from '../types/cafe';
 
 export type OfflineQueuedAction =
   | {
@@ -12,6 +12,12 @@ export type OfflineQueuedAction =
       type: 'expense';
       createdAtMs: number;
       payload: ExpenseItem;
+    }
+  | {
+      id: string;
+      type: 'custody';
+      createdAtMs: number;
+      payload: CustodyRecord;
     };
 
 const QUEUE_KEY = 'freshly_offline_sync_queue_v1';

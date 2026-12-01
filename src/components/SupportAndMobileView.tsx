@@ -56,8 +56,8 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
     const twaManifest = {
       packageId: 'com.freshly.beveridge',
       host: window.location.host,
-      name: 'Freshly Premier Beveridge Co',
-      launcherName: 'Freshly',
+      name: 'FRESHLY · Premier Beveridge Co',
+      launcherName: 'FRESHLY',
       display: 'standalone',
       themeColor: '#06283D',
       backgroundColor: '#F4FAFC',

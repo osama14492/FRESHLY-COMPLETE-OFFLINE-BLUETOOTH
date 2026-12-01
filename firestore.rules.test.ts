@@ -94,4 +94,18 @@ export const dirtyDozenTests = [
     auth: { uid: 'spoof', email: 'okamel441@gmail.com', email_verified: false },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '13. Unauthenticated write to /custody',
+    path: '/custody/cust_1',
+    op: 'create',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '14. Non-admin self-invite escalation in /staff_invites',
+    path: '/staff_invites/inv_evil',
+    op: 'create',
+    auth: { uid: 'attacker_uid', email: 'attacker@example.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

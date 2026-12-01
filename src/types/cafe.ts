@@ -23,6 +23,7 @@ export interface CafeSettings {
   thermalWidth: '58mm' | '80mm';
   receiptFooter: string;
   soundAlertsEnabled: boolean;
+  logoUrl?: string;
   updatedAt?: unknown;
 }
 
@@ -127,6 +128,7 @@ export interface ExclusiveDeal {
   discountPercent: number;
   promoCode: string;
   active: boolean;
+  validDate?: string;
   createdAt?: unknown;
 }
 
@@ -158,10 +160,41 @@ export interface CartEntry {
 
 export type StaffRole = 'owner' | 'manager' | 'cashier' | 'barista';
 
+export type StaffPermissionKey =
+  | 'pos'
+  | 'orders'
+  | 'expenses'
+  | 'custody'
+  | 'menu'
+  | 'inventory'
+  | 'analytics'
+  | 'shifts'
+  | 'deals'
+  | 'backups'
+  | 'settings'
+  | 'staff';
+
+export type StaffPermissions = Record<StaffPermissionKey, boolean>;
+
 export interface StaffMember {
   id: string;
   email: string;
   role: StaffRole;
+  displayName?: string;
+  active?: boolean;
+  permissions?: StaffPermissions;
+  inviteId?: string;
+  createdAt?: unknown;
+}
+
+export interface StaffInvite {
+  id: string;
+  email: string;
+  displayName: string;
+  role: StaffRole;
+  permissions: StaffPermissions;
+  active: boolean;
+  createdBy: string;
   createdAt?: unknown;
 }
 
@@ -193,6 +226,20 @@ export interface ExpenseItem {
   currency: Currency;
   notes: string;
   date: string;
+  createdBy: string;
+  createdAt?: unknown;
+}
+
+export interface CustodyRecord {
+  id: string;
+  title: string;
+  holderName: string;
+  amount: number;
+  spentAmount: number;
+  currency: Currency;
+  status: 'active' | 'settled';
+  date: string;
+  notes: string;
   createdBy: string;
   createdAt?: unknown;
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Anchor,
   BellRing,
+  Calendar,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -43,6 +44,7 @@ import { CoastalLogo, LOGO_PALETTES } from './CoastalLogo';
 
 interface CustomerMenuViewProps {
   lang: Language;
+  onLanguageChange: (l: Language) => void;
   currency: Currency;
   onCurrencyChange: (c: Currency) => void;
   settings: CafeSettings;
@@ -76,11 +78,14 @@ interface CustomerMenuViewProps {
   onEnableAlerts: () => void;
   openCartSignal?: number;
   openQrSignal?: number;
+  closeModalSignal?: number;
+  onModalStateChange?: (open: boolean) => void;
   onCartCountChange?: (count: number) => void;
 }
 
 export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   lang,
+  onLanguageChange,
   currency,
   onCurrencyChange,
   settings,
@@ -101,6 +106,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   onEnableAlerts,
   openCartSignal = 0,
   openQrSignal = 0,
+  closeModalSignal = 0,
+  onModalStateChange,
   onCartCountChange,
 }) => {
   const t = TRANSLATIONS[lang];
@@ -208,6 +215,38 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   useEffect(() => {
     if (openQrSignal > 0) setQrModalOpen(true);
   }, [openQrSignal]);
+
+  useEffect(() => {
+    if (closeModalSignal > 0) {
+      setSelectedItem(null);
+      setCartOpen(false);
+      setQrModalOpen(false);
+    }
+  }, [closeModalSignal]);
+
+  useEffect(() => {
+    onModalStateChange?.(Boolean(selectedItem || cartOpen || qrModalOpen));
+  }, [selectedItem, cartOpen, qrModalOpen, onModalStateChange]);
+
+  const formattedOfferDate = useMemo(() => {
+    const raw = activeDeal?.validDate;
+    const d = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T12:00:00`) : new Date();
+    const locale = lang === 'ar' ? 'ar-EG' : lang === 'fr' ? 'fr-FR' : lang === 'de' ? 'de-DE' : lang === 'ru' ? 'ru-RU' : 'en-US';
+    return d.toLocaleDateString(locale, {
+      weekday: 'short',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  }, [activeDeal?.validDate, lang]);
+
+  const heroLanguages: { code: Language; label: string; flag: string }[] = [
+    { code: 'ar', label: 'عربي', flag: '🇪🇬' },
+    { code: 'en', label: 'EN', flag: '🇬🇧' },
+    { code: 'de', label: 'DE', flag: '🇩🇪' },
+    { code: 'fr', label: 'FR', flag: '🇫🇷' },
+    { code: 'ru', label: 'RU', flag: '🇷🇺' },
+  ];
 
   const cartCalculations = useMemo(() => {
     const rawSubtotal = cart.reduce(
@@ -460,52 +499,35 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
           }}
         />
 
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:py-8">
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-8 sm:py-8">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-            {/* Brand Lockup + Gold Currency Bar */}
-            <div className="flex flex-col items-start gap-4">
-              <div className="flex items-center gap-3">
-                <CoastalLogo palette={settings.logoPalette} variant="goldCrest" size={56} className="shrink-0 drop-shadow-md" />
-                <div>
-                  <h1
-                    className="text-3xl sm:text-5xl font-extrabold tracking-wide leading-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]"
-                    style={{
-                      background: 'linear-gradient(180deg, #FFF7D1 0%, #F2C357 52%, #B87B14 100%)',
-                      WebkitBackgroundClip: 'text',
-                      WebkitTextFillColor: 'transparent',
-                    }}
-                  >
-                    Freshly
-                  </h1>
-                  <div className="mt-1 text-[11px] sm:text-xs font-bold tracking-[0.16em] text-[#FFE59B] drop-shadow">
-                    Premier Beveridge Co
-                  </div>
+            {/* Brand Lockup (FRESHLY in Pacifico + Premier Beveridge Co) */}
+            <div className="flex items-center gap-3.5">
+              <CoastalLogo
+                palette={settings.logoPalette}
+                logoUrl={settings.logoUrl}
+                variant="goldCrest"
+                size={60}
+                className="shrink-0 drop-shadow-md"
+              />
+              <div>
+                <h1
+                  className="font-pacifico text-4xl sm:text-5xl font-normal tracking-wide leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]"
+                  style={{
+                    background: 'linear-gradient(180deg, #FFF7D1 0%, #F2C357 52%, #B87B14 100%)',
+                    WebkitBackgroundClip: 'text',
+                    WebkitTextFillColor: 'transparent',
+                  }}
+                >
+                  FRESHLY
+                </h1>
+                <div className="mt-0.5 text-xs sm:text-sm font-bold tracking-[0.18em] text-[#FFE59B] drop-shadow uppercase">
+                  Premier Beveridge Co
                 </div>
-              </div>
-
-              {/* Luxury Gold & Ivory Segmented Currency Bar (EGP | USD | EUR) */}
-              <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-white/20 border border-[#F5D27A]/60 shadow-md">
-                {(['EGP', 'USD', 'EUR'] as Currency[]).map((code) => {
-                  const active = currency === code;
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => onCurrencyChange(code)}
-                      className={`min-h-[38px] px-4 rounded-lg text-xs sm:text-sm font-bold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'bg-gradient-to-b from-[#F9DF8B] via-[#E3AC3B] to-[#C28416] text-[#05293A] shadow-sm'
-                          : 'bg-white/90 text-[#05384C] hover:bg-white'
-                      }`}
-                    >
-                      {code}
-                    </button>
-                  );
-                })}
               </div>
             </div>
 
-            {/* Right Coastal Tagline Gold Ribbon & Interactive Quick Actions */}
+            {/* Right Tagline Gold Ribbon + Side-by-Side Currency & Language Buttons + Quick Actions */}
             <div className="flex flex-col items-start md:items-end gap-3">
               <div
                 className="px-5 py-2 rounded-xl border border-[#FFF2BE]/80 shadow-lg text-[#05293A] font-bold text-sm sm:text-base italic tracking-wide"
@@ -516,11 +538,55 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                 {settings.tagline || 'Good Drinks... Good Mood'}
               </div>
 
+              {/* Currency & Language Buttons Side-by-Side Directly Under Tagline */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#05384C]/85 border border-[#F5D27A]/60 shadow-md">
+                  {(['EGP', 'USD', 'EUR'] as Currency[]).map((code) => {
+                    const active = currency === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => onCurrencyChange(code)}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-extrabold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-gradient-to-b from-[#F9DF8B] via-[#E3AC3B] to-[#C28416] text-[#05293A] shadow-sm'
+                            : 'bg-white/90 text-[#05384C] hover:bg-white'
+                        }`}
+                      >
+                        {code}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#05384C]/85 border border-[#F5D27A]/60 shadow-md">
+                  {heroLanguages.map((item) => {
+                    const active = lang === item.code;
+                    return (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => onLanguageChange(item.code)}
+                        className={`min-h-[34px] px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-gradient-to-b from-[#F9DF8B] via-[#E3AC3B] to-[#C28416] text-[#05293A] shadow-sm'
+                            : 'bg-white/90 text-[#05384C] hover:bg-white'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        <span aria-hidden="true">{item.flag}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setQrModalOpen(true)}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-[#05384C]/90 border border-[#F5D27A]/70 text-[#FFF2BE] text-xs font-semibold flex items-center gap-2 hover:bg-[#05384C] transition-colors cursor-pointer"
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#05384C]/90 border border-[#F5D27A]/70 text-[#FFF2BE] text-xs font-semibold flex items-center gap-2 hover:bg-[#05384C] transition-colors cursor-pointer"
                 >
                   <QrCode className="w-4 h-4 text-[#F5D27A]" />
                   <span>{t.singleQrLabel}</span>
@@ -529,7 +595,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                 <button
                   type="button"
                   onClick={onEnableAlerts}
-                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
                     alertsEnabled
                       ? 'bg-emerald-900/85 border-emerald-300/60 text-emerald-100'
                       : 'bg-white/92 border-sky-200 text-[#05384C] hover:bg-white'
@@ -544,8 +610,114 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
         </div>
       </section>
 
-      {/* 2. Ornate Deep Ocean-Teal Arched "Our Menu" Header */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6 relative z-10">
+      {/* 2. TODAY'S OFFERS FIRST IN MENU WITH DATE */}
+      <section className="relative overflow-hidden border-b border-sky-200/80">
+        <img
+          src={OCEAN_BACKDROP_IMAGE_PATH}
+          alt=""
+          aria-hidden="true"
+          loading="lazy"
+          decoding="async"
+          className="absolute inset-0 w-full h-full object-cover opacity-35"
+        />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-7">
+          {/* Gold Ribbon Header + Offer Date */}
+          <div className="max-w-xl mx-auto rounded-2xl border-2 border-[#FFF2BE] px-5 py-3.5 text-center shadow-lg bg-gradient-to-r from-[#DFAA3A] via-[#F6DC87] to-[#DFAA3A]">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-lg sm:text-2xl font-extrabold text-[#05293A]">
+              <Star className="w-5 h-5 fill-[#05293A] text-[#05293A]" />
+              <span>{t.todaysOffersTitle}</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#05384C] text-[#FFE59B] text-xs font-bold">
+                <Calendar className="w-3.5 h-3.5" />
+                <span>{formattedOfferDate}</span>
+              </span>
+            </div>
+            <div className="text-xs sm:text-sm font-semibold text-[#05384C]/90 mt-1">
+              {t.todaysOffersSub}
+            </div>
+            {activeDeal && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPromoInput(activeDeal.promoCode);
+                  setAppliedDeal(activeDeal);
+                  setCartOpen(true);
+                }}
+                className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#05384C] text-[#FFE59B] text-xs font-mono-tabular font-bold hover:bg-[#042A39] cursor-pointer"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                <span>
+                  {getDealTitle(activeDeal, lang)} · {activeDeal.promoCode} (-{activeDeal.discountPercent}%)
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Today's Offer Product Cards Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 mt-5">
+            {todaysOfferItems.map((item) => {
+              const unitPrice = getItemPriceInCurrency(item, currency, settings);
+              const isAdded = addedFeedbackId === item.id;
+              return (
+                <article
+                  key={`offer_${item.id}`}
+                  className="bg-white rounded-2xl border-2 border-sky-200/90 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItem(item)}
+                    className="relative aspect-[4/3] w-full bg-white overflow-hidden block cursor-pointer"
+                  >
+                    {item.imageUrl && (
+                      <img
+                        src={item.imageUrl}
+                        alt={getItemName(item, lang)}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    {/* Signature Red Special Offer Corner Ribbon */}
+                    <span className="absolute top-2 start-2 px-2.5 py-1 rounded-lg bg-[#D91B23] text-white text-[10px] sm:text-xs font-extrabold shadow">
+                      {t.specialOfferLabel}
+                    </span>
+                  </button>
+
+                  <div className="px-2.5 pt-2 pb-1 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedItem(item)}
+                      className="text-xs sm:text-sm font-bold text-[#05384C] hover:text-[#0284C7] line-clamp-1 cursor-pointer"
+                    >
+                      {getItemName(item, lang)}
+                    </button>
+                  </div>
+
+                  {/* Deep Ocean-Teal Price + Quick Add Bar */}
+                  <button
+                    type="button"
+                    onClick={() => addToCart(item)}
+                    className={`mx-2 mb-2 min-h-[38px] px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isAdded
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-gradient-to-b from-[#074B63] to-[#042E3F] text-white hover:brightness-110'
+                    }`}
+                  >
+                    <span className="tabular-nums text-[#FFE59B]">
+                      {formatMoney(unitPrice, currency, lang)}
+                    </span>
+                    <span className="flex items-center gap-1 text-[11px]">
+                      {isAdded ? <CheckCircle2 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                    </span>
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Ornate Deep Ocean-Teal Arched "Our Menu" Header */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 relative z-10">
         <div className="max-w-xl mx-auto rounded-2xl border-2 border-[#E5B84B] bg-gradient-to-b from-[#074B63] to-[#042D3D] px-6 py-3 text-center shadow-lg">
           <div className="text-xl sm:text-2xl font-extrabold text-white tracking-wide">
             {t.ourMenuTitle}
@@ -554,7 +726,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
         </div>
       </div>
 
-      {/* 3. Visual Photo Category Cards Grid (Directly Inspired by Reference Design) */}
+      {/* 4. Visual Photo Category Cards Grid */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 sm:gap-4">
           {/* "All Drinks" Photo Card */}
@@ -627,108 +799,6 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
         </div>
       </section>
 
-      {/* 4. Gold "Today's Offers" Banner + Sunlit Ocean Water Offer Showcase */}
-      <section className="mt-8 relative overflow-hidden border-y border-sky-200/80">
-        <img
-          src={OCEAN_BACKDROP_IMAGE_PATH}
-          alt=""
-          aria-hidden="true"
-          loading="lazy"
-          decoding="async"
-          className="absolute inset-0 w-full h-full object-cover opacity-35"
-        />
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-7">
-          {/* Gold Ribbon Header */}
-          <div className="max-w-lg mx-auto rounded-2xl border border-[#FFF2BE] px-5 py-3 text-center shadow-md bg-gradient-to-r from-[#DFAA3A] via-[#F6DC87] to-[#DFAA3A]">
-            <div className="flex items-center justify-center gap-2 text-lg sm:text-2xl font-extrabold text-[#05293A]">
-              <Star className="w-5 h-5 fill-[#05293A] text-[#05293A]" />
-              <span>{t.todaysOffersTitle}</span>
-            </div>
-            <div className="text-xs sm:text-sm font-semibold text-[#05384C]/90 mt-0.5">
-              {t.todaysOffersSub}
-            </div>
-            {activeDeal && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPromoInput(activeDeal.promoCode);
-                  setAppliedDeal(activeDeal);
-                  setCartOpen(true);
-                }}
-                className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#05384C] text-[#FFE59B] text-xs font-mono-tabular font-bold hover:bg-[#042A39] cursor-pointer"
-              >
-                <Tag className="w-3.5 h-3.5" />
-                <span>
-                  {getDealTitle(activeDeal, lang)} · {activeDeal.promoCode} (-{activeDeal.discountPercent}%)
-                </span>
-              </button>
-            )}
-          </div>
-
-          {/* Today's Offer Product Cards Grid */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
-            {todaysOfferItems.map((item) => {
-              const unitPrice = getItemPriceInCurrency(item, currency, settings);
-              const isAdded = addedFeedbackId === item.id;
-              return (
-                <article
-                  key={`offer_${item.id}`}
-                  className="bg-white rounded-2xl border-2 border-sky-200/90 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedItem(item)}
-                    className="relative aspect-[4/3] w-full bg-white overflow-hidden block cursor-pointer"
-                  >
-                    {item.imageUrl && (
-                      <img
-                        src={item.imageUrl}
-                        alt={getItemName(item, lang)}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                    {/* Signature Red Special Offer Corner Ribbon */}
-                    <span className="absolute top-2 start-2 px-2.5 py-1 rounded-lg bg-[#D91B23] text-white text-[10px] sm:text-xs font-extrabold shadow">
-                      {t.specialOfferLabel}
-                    </span>
-                  </button>
-
-                  <div className="px-2.5 pt-2 pb-1 text-center">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedItem(item)}
-                      className="text-xs sm:text-sm font-bold text-[#05384C] hover:text-[#0284C7] line-clamp-1 cursor-pointer"
-                    >
-                      {getItemName(item, lang)}
-                    </button>
-                  </div>
-
-                  {/* Deep Ocean-Teal Price + Quick Add Bar */}
-                  <button
-                    type="button"
-                    onClick={() => addToCart(item)}
-                    className={`mx-2 mb-2 min-h-[38px] px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                      isAdded
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-gradient-to-b from-[#074B63] to-[#042E3F] text-white hover:brightness-110'
-                    }`}
-                  >
-                    <span className="tabular-nums text-[#FFE59B]">
-                      {formatMoney(unitPrice, currency, lang)}
-                    </span>
-                    <span className="flex items-center gap-1 text-[11px]">
-                      {isAdded ? <CheckCircle2 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                    </span>
-                  </button>
-                </article>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
       {/* 5. Search & Full Interactive Menu Catalog */}
       <section id="coastal-menu" className="max-w-7xl mx-auto px-4 sm:px-6 mt-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-sky-200 rounded-2xl p-4 shadow-2xs">
@@ -756,8 +826,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
           </div>
         </div>
 
-        {/* Menu Product Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-6">
+        {/* Coordinated Side-by-Side Menu Product Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
           {(searchQuery.trim() ? filteredItems : filteredItems.slice(0, visibleLimit)).map((item) => {
             const unitPrice = getItemPriceInCurrency(item, currency, settings);
             const revStats = reviewStatsByItem[item.id];
@@ -799,45 +869,45 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                     )}
                   </button>
 
-                  <div className="p-4">
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                  <div className="p-2.5 sm:p-3.5">
+                    <div className="flex items-center justify-between gap-1.5 text-[10px] sm:text-xs text-slate-500">
                       <span className="truncate">
                         {cat ? getCategoryName(cat, lang) : ''}
                         {item.featured ? ` · ${t.featuredLabel}` : ''}
                       </span>
-                      <span className="flex items-center gap-1 shrink-0 tabular-nums text-[#05384C] font-semibold">
-                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                        <span>{revStats ? `${revStats.avg} (${revStats.count})` : '5.0'}</span>
+                      <span className="flex items-center gap-0.5 shrink-0 tabular-nums text-[#05384C] font-semibold">
+                        <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                        <span>{revStats ? `${revStats.avg}` : '5.0'}</span>
                       </span>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => setSelectedItem(item)}
-                      className="mt-1.5 text-start w-full cursor-pointer"
+                      className="mt-1 text-start w-full cursor-pointer"
                     >
-                      <h3 className="text-base font-bold text-[#05384C] hover:text-[#0284C7] transition-colors">
+                      <h3 className="text-xs sm:text-sm font-bold text-[#05384C] hover:text-[#0284C7] transition-colors line-clamp-1">
                         {getItemName(item, lang)}
                       </h3>
                     </button>
 
-                    <p className="mt-1 text-xs sm:text-sm text-slate-600 line-clamp-2 leading-relaxed">
+                    <p className="mt-0.5 text-[11px] sm:text-xs text-slate-600 line-clamp-2 leading-snug">
                       {getItemDesc(item, lang)}
                     </p>
 
-                    <div className="mt-2 text-xs text-slate-400 tabular-nums">
+                    <div className="mt-1.5 text-[10px] sm:text-[11px] text-slate-400 tabular-nums">
                       {item.prepMinutes} {t.prepMins} · {item.calories} {t.caloriesLabel}
                     </div>
                   </div>
                 </div>
 
                 {/* Coastal Dark-Teal Price + Gold Add Footer */}
-                <div className="px-4 pb-4 pt-2.5 flex items-center justify-between gap-3 border-t border-sky-50 bg-[#F8FCFE]">
-                  <div>
-                    <div className="text-base font-extrabold text-[#05384C] tabular-nums">
+                <div className="px-2.5 sm:px-3.5 pb-3 pt-2 flex items-center justify-between gap-2 border-t border-sky-50 bg-[#F8FCFE]">
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold text-[#05384C] tabular-nums truncate">
                       {formatMoney(unitPrice, currency, lang)}
                     </div>
-                    <div className="text-[11px] text-slate-400 tabular-nums">
+                    <div className="text-[10px] text-slate-400 tabular-nums">
                       {currency !== 'USD' ? `$${item.priceUsd.toFixed(2)}` : `${item.priceEgp} EGP`}
                     </div>
                   </div>
@@ -845,7 +915,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   <button
                     disabled={!item.available}
                     onClick={() => addToCart(item)}
-                    className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       !item.available
                         ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                         : isAdded
@@ -853,8 +923,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                           : 'bg-gradient-to-b from-[#074B63] to-[#042E3F] text-white hover:brightness-110'
                     }`}
                   >
-                    {isAdded ? <CheckCircle2 className="w-4 h-4" /> : <Plus className="w-4 h-4 text-[#FFE59B]" />}
-                    <span>{isAdded ? t.addedToast : t.addToCart}</span>
+                    {isAdded ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-[#FFE59B]" />}
+                    <span className="hidden sm:inline">{isAdded ? t.addedToast : t.addToCart}</span>
                   </button>
                 </div>
               </article>
@@ -1291,7 +1361,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
             </div>
             <div className="p-6 space-y-4">
               <div className="flex justify-center">
-                <CoastalLogo palette={settings.logoPalette} size={52} />
+                <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={52} />
               </div>
               <div className="text-base font-bold text-[#05384C]">{settings.cafeName}</div>
               <p className="text-xs text-slate-500">{t.singleQrSub}</p>
