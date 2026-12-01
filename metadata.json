@@ -1,0 +1,6 @@
+{
+  "name": "Freshly",
+  "description": "Freshly Premier Beveridge Co — Good Drinks... Good Mood. 5-language QR ordering without login, coastal POS, smart inventory, and EGP/EUR/USD thermal billing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,3920 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  BarChart3,
+  BellRing,
+  Calendar,
+  CheckCircle2,
+  Cloud,
+  Coffee,
+  DollarSign,
+  Download,
+  Edit3,
+  FileCheck,
+  History,
+  ImagePlus,
+  Layers,
+  Lock,
+  LogIn,
+  LogOut,
+  Package,
+  Plus,
+  Printer,
+  QrCode,
+  Receipt,
+  RefreshCw,
+  Save,
+  Search,
+  Settings,
+  Shield,
+  ShoppingCart,
+  Tag,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Upload,
+  UserPlus,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
+import {
+  AuditLog,
+  CafeOrder,
+  CafeSettings,
+  CloudBackup,
+  Currency,
+  ExclusiveDeal,
+  ExpenseItem,
+  InventoryItem,
+  Language,
+  LogoPalette,
+  MenuCategory,
+  MenuItem,
+  OrderItem,
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  ShiftReport,
+  StaffMember,
+  StaffRole,
+} from '../types/cafe';
+import { TRANSLATIONS } from '../i18n/translations';
+import { convertAmount, formatMoney, getAllCurrencyEquivalents } from '../utils/currency';
+import { CoastalLogo, LOGO_PALETTES } from './CoastalLogo';
+import { getCategoryName, getDealTitle, getItemName } from './LocalizedHelper';
+import { playOrderAlertChime } from '../utils/audioAndAlerts';
+import { ORIGINAL_QR_IMAGE_PATH, ORIGINAL_QR_URL } from '../data/seedData';
+import { PosCashierPanel } from './PosCashierPanel';
+
+type AdminTab =
+  | 'pos'
+  | 'orders'
+  | 'expenses'
+  | 'menu'
+  | 'inventory'
+  | 'analytics'
+  | 'shifts'
+  | 'qr'
+  | 'deals'
+  | 'backups'
+  | 'settings'
+  | 'staff_audit';
+
+interface AdminDashboardViewProps {
+  lang: Language;
+  currency: Currency;
+  onChangeLang: (l: Language) => void;
+  onChangeCurrency: (c: Currency) => void;
+  settings: CafeSettings;
+  categories: MenuCategory[];
+  items: MenuItem[];
+  orders: CafeOrder[];
+  inventory: InventoryItem[];
+  deals: ExclusiveDeal[];
+  backups: CloudBackup[];
+  expenses: ExpenseItem[];
+  pendingSyncCount: number;
+  onSyncOfflineQueue: () => Promise<void>;
+  isAdmin: boolean;
+  isDemoMode: boolean;
+  staffRole: StaffRole;
+  userEmail: string | null;
+  userUid: string | null;
+  staffMembers: StaffMember[];
+  shifts: ShiftReport[];
+  auditLogs: AuditLog[];
+  onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onEnableDemo: () => void;
+  onPreviewRoleChange?: (role: StaffRole) => void;
+  onSeedCloud: () => Promise<void>;
+  onUpdateOrderStatus: (order: CafeOrder, status: OrderStatus, paymentStatus?: CafeOrder['paymentStatus']) => Promise<void>;
+  onUpdateOrderInvoice: (order: CafeOrder) => Promise<void>;
+  onSavePosOrder: (payload: {
+    items: CafeOrder['items'];
+    tableNumber: string;
+    customerAlias: string;
+    currency: Currency;
+    discountAmount: number;
+    taxAmount: number;
+    paymentMethod: PaymentMethod;
+    notes: string;
+  }) => Promise<CafeOrder | null>;
+  onSavePastOrder: (order: CafeOrder, isNew: boolean) => Promise<void>;
+  onDeleteOrder: (order: CafeOrder) => Promise<void>;
+  onSaveExpense: (expense: ExpenseItem, isNew: boolean) => Promise<void>;
+  onDeleteExpense: (expense: ExpenseItem) => Promise<void>;
+  onSaveMenuItem: (item: MenuItem) => Promise<void>;
+  onDeleteMenuItem: (id: string) => Promise<void>;
+  onSaveInventoryItem: (inv: InventoryItem) => Promise<void>;
+  onDeleteInventoryItem: (id: string) => Promise<void>;
+  onSaveDeal: (deal: ExclusiveDeal) => Promise<void>;
+  onCreateBackup: (label: string) => Promise<void>;
+  onRestoreBackup: (backup: CloudBackup) => Promise<void>;
+  onSaveSettings: (next: CafeSettings) => Promise<void>;
+  onOpenShift: (openingCashEgp: number, notes: string) => Promise<void>;
+  onCloseShift: (
+    shift: ShiftReport,
+    payload: {
+      closingCashEgp: number;
+      expectedCashEgp: number;
+      varianceEgp: number;
+      totalOrders: number;
+      totalConvertedEgp: number;
+      totalsByCurrency: Record<Currency, number>;
+      totalsByPayment: Record<PaymentMethod, number>;
+      notes: string;
+    }
+  ) => Promise<void>;
+  onSaveStaffMember: (member: { uid: string; email: string; role: StaffRole }) => Promise<void>;
+  onDeleteStaffMember: (uid: string) => Promise<void>;
+  onOpenReceipt: (order: CafeOrder) => void;
+  onBackToMenu: () => void;
+  externalEditingOrder?: CafeOrder | null;
+  onClearExternalEditingOrder?: () => void;
+}
+
+function getOrderTimestampMs(val: unknown): number {
+  if (!val) return Date.now();
+  if (typeof val === 'object' && val !== null) {
+    if ('toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    if ('seconds' in val) {
+      return Number((val as { seconds: number }).seconds) * 1000;
+    }
+  }
+  const parsed = Date.parse(String(val));
+  return Number.isNaN(parsed) ? Date.now() : parsed;
+}
+
+function getTodayDateString(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getDaysAgoDateString(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function compressImageFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 720;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.onerror = () => reject(new Error('Invalid image'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Read error'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
+  lang,
+  currency,
+  onChangeLang,
+  onChangeCurrency,
+  settings,
+  categories,
+  items,
+  orders,
+  inventory,
+  deals,
+  backups,
+  expenses,
+  pendingSyncCount,
+  onSyncOfflineQueue,
+  isAdmin,
+  isDemoMode,
+  staffRole,
+  userEmail,
+  userUid,
+  staffMembers,
+  shifts,
+  auditLogs,
+  onSignIn,
+  onSignOut,
+  onEnableDemo,
+  onPreviewRoleChange,
+  onSeedCloud,
+  onUpdateOrderStatus,
+  onUpdateOrderInvoice,
+  onSavePosOrder,
+  onSavePastOrder,
+  onDeleteOrder,
+  onSaveExpense,
+  onDeleteExpense,
+  onSaveMenuItem,
+  onDeleteMenuItem,
+  onSaveInventoryItem,
+  onDeleteInventoryItem,
+  onSaveDeal,
+  onCreateBackup,
+  onRestoreBackup,
+  onSaveSettings,
+  onOpenShift,
+  onCloseShift,
+  onSaveStaffMember,
+  onDeleteStaffMember,
+  onOpenReceipt,
+  onBackToMenu,
+  externalEditingOrder,
+  onClearExternalEditingOrder,
+}) => {
+  const t = TRANSLATIONS[lang];
+  const [activeTab, setActiveTab] = useState<AdminTab>(staffRole === 'barista' ? 'orders' : 'pos');
+  const [orderFilter, setOrderFilter] = useState<'all' | OrderStatus>('all');
+  const [seeding, setSeeding] = useState(false);
+
+  // Menu Editor Modal + Quick Price Modal + Filters
+  const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [quickPriceItem, setQuickPriceItem] = useState<MenuItem | null>(null);
+  const [savingItem, setSavingItem] = useState(false);
+  const [menuSearch, setMenuSearch] = useState('');
+  const [menuCatFilter, setMenuCatFilter] = useState<string>('all');
+
+  // Invoice & Past Sale Editor Modal
+  const [editingOrder, setEditingOrder] = useState<CafeOrder | null>(null);
+  const [isNewPastOrder, setIsNewPastOrder] = useState(false);
+  const [orderDateInput, setOrderDateInput] = useState<string>('');
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [addLineItemId, setAddLineItemId] = useState<string>('');
+
+  // Operating Expenses State
+  const [expenseCatFilter, setExpenseCatFilter] = useState<'all' | ExpenseItem['category']>('all');
+  const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
+  const [isNewExpense, setIsNewExpense] = useState(false);
+  const [savingExpense, setSavingExpense] = useState(false);
+
+  // Inventory Edit Modal
+  const [editingInv, setEditingInv] = useState<InventoryItem | null>(null);
+  const [savingInv, setSavingInv] = useState(false);
+
+  // Reports & Analytics Controls
+  const [reportPeriod, setReportPeriod] = useState<'daily' | 'weekly' | 'monthly' | 'custom'>('daily');
+  const [customFrom, setCustomFrom] = useState<string>(() => getDaysAgoDateString(6));
+  const [customTo, setCustomTo] = useState<string>(() => getTodayDateString());
+  const [reportCurrencyMode, setReportCurrencyMode] = useState<'original' | 'egp'>('original');
+  const [reportSavedToast, setReportSavedToast] = useState(false);
+
+  // Shift Z-Report State
+  const [openingCashInput, setOpeningCashInput] = useState<number>(1000);
+  const [openShiftNotes, setOpenShiftNotes] = useState<string>('');
+  const [closingCashInput, setClosingCashInput] = useState<number>(0);
+  const [closeShiftNotes, setCloseShiftNotes] = useState<string>('');
+  const [selectedShiftId, setSelectedShiftId] = useState<string | null>(null);
+  const [busyShift, setBusyShift] = useState(false);
+
+  // Staff Roles & Audit Trail State
+  const [staffUidInput, setStaffUidInput] = useState('');
+  const [staffEmailInput, setStaffEmailInput] = useState('');
+  const [staffRoleInput, setStaffRoleInput] = useState<StaffRole>('cashier');
+  const [savingStaff, setSavingStaff] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+
+  // Inventory Modal
+  const [newInvNameAr, setNewInvNameAr] = useState('');
+  const [newInvNameEn, setNewInvNameEn] = useState('');
+  const [newInvSku, setNewInvSku] = useState('');
+  const [newInvQty, setNewInvQty] = useState(30);
+  const [newInvMin, setNewInvMin] = useState(10);
+  const [newInvCostUsd, setNewInvCostUsd] = useState(1.2);
+
+  // Unified QR Studio Ref
+  const qrCanvasWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  // Deals
+  const [dealTitleAr, setDealTitleAr] = useState('');
+  const [dealTitleEn, setDealTitleEn] = useState('');
+  const [dealCode, setDealCode] = useState('SEA20');
+  const [dealDiscount, setDealDiscount] = useState(20);
+  const [dealMsgAr, setDealMsgAr] = useState('');
+  const [dealMsgEn, setDealMsgEn] = useState('');
+
+  // Backups
+  const [backupLabel, setBackupLabel] = useState('');
+  const [busyBackup, setBusyBackup] = useState(false);
+
+  // Settings & Exchange Rates Draft
+  const [settingsDraft, setSettingsDraft] = useState<CafeSettings>(settings);
+  const [fxUsdToEgp, setFxUsdToEgp] = useState<number>(settings.rateEgpPerUsd || 50);
+  const [fxEurToEgp, setFxEurToEgp] = useState<number>(
+    Number(((settings.rateEgpPerUsd || 50) / (settings.rateEurPerUsd || 0.925926)).toFixed(2))
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsSavedMsg, setSettingsSavedMsg] = useState(false);
+
+  const canManageCatalog = staffRole === 'owner' || staffRole === 'manager';
+  const canEditInvoices = staffRole === 'owner' || staffRole === 'manager' || staffRole === 'cashier';
+  const canSeedCloud = isAdmin && canManageCatalog;
+
+  React.useEffect(() => {
+    setSettingsDraft(settings);
+    setFxUsdToEgp(settings.rateEgpPerUsd || 50);
+    setFxEurToEgp(
+      Number(((settings.rateEgpPerUsd || 50) / (settings.rateEurPerUsd || 0.925926)).toFixed(2))
+    );
+  }, [settings]);
+
+  React.useEffect(() => {
+    if (externalEditingOrder && canEditInvoices) {
+      setActiveTab('orders');
+      setIsNewPastOrder(false);
+      const ms = getOrderTimestampMs(externalEditingOrder.createdAt);
+      const localDt = new Date(ms - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      setOrderDateInput(localDt);
+      setEditingOrder({
+        ...externalEditingOrder,
+        items: externalEditingOrder.items.map((it) => ({ ...it })),
+      });
+      onClearExternalEditingOrder?.();
+    }
+  }, [externalEditingOrder, canEditInvoices, onClearExternalEditingOrder]);
+
+  const filteredOrders = useMemo(() => {
+    if (orderFilter === 'all') return orders;
+    return orders.filter((o) => o.status === orderFilter);
+  }, [orders, orderFilter]);
+
+  const reportBounds = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+
+    if (reportPeriod === 'daily') {
+      return { startMs: startOfToday, endMs: endOfToday, label: t.reportDaily };
+    }
+    if (reportPeriod === 'weekly') {
+      const startWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0).getTime();
+      return { startMs: startWeek, endMs: endOfToday, label: t.reportWeekly };
+    }
+    if (reportPeriod === 'monthly') {
+      const startMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
+      return { startMs: startMonth, endMs: endOfToday, label: t.reportMonthly };
+    }
+    const fromDate = customFrom ? new Date(`${customFrom}T00:00:00`).getTime() : startOfToday;
+    const toDate = customTo ? new Date(`${customTo}T23:59:59.999`).getTime() : endOfToday;
+    return {
+      startMs: Math.min(fromDate, toDate),
+      endMs: Math.max(fromDate, toDate),
+      label: `${t.reportCustom}: ${customFrom} → ${customTo}`,
+    };
+  }, [reportPeriod, customFrom, customTo, t.reportDaily, t.reportWeekly, t.reportMonthly, t.reportCustom]);
+
+  const reportOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (o.status === 'cancelled') return false;
+      const ms = getOrderTimestampMs(o.createdAt);
+      return ms >= reportBounds.startMs && ms <= reportBounds.endMs;
+    });
+  }, [orders, reportBounds]);
+
+  const reportExpenses = useMemo(() => {
+    return expenses.filter((ex) => {
+      const ms = Date.parse(`${ex.date}T12:00:00`);
+      if (Number.isNaN(ms)) return true;
+      return ms >= reportBounds.startMs && ms <= reportBounds.endMs;
+    });
+  }, [expenses, reportBounds]);
+
+  const reportTargetCurrency: Currency = reportCurrencyMode === 'egp' ? 'EGP' : currency;
+
+  const analytics = useMemo(() => {
+    const perCurrencyTotals: Record<Currency, number> = { EGP: 0, EUR: 0, USD: 0 };
+    const perCurrencyCounts: Record<Currency, number> = { EGP: 0, EUR: 0, USD: 0 };
+    const treasuryByPaymentEgp: Record<PaymentMethod, number> = {
+      cash: 0,
+      card: 0,
+      apple_pay: 0,
+      instapay: 0,
+    };
+    const totalRevenueInTarget = reportOrders.reduce((sum, o) => {
+      perCurrencyTotals[o.currency] = (perCurrencyTotals[o.currency] || 0) + o.totalAmount;
+      perCurrencyCounts[o.currency] = (perCurrencyCounts[o.currency] || 0) + 1;
+      const egpVal = convertAmount(o.totalAmount, o.currency, 'EGP', settings);
+      treasuryByPaymentEgp[o.paymentMethod] = (treasuryByPaymentEgp[o.paymentMethod] || 0) + egpVal;
+      return sum + convertAmount(o.totalAmount, o.currency, reportTargetCurrency, settings);
+    }, 0);
+    const totalRevenueAllEgp = reportOrders.reduce(
+      (sum, o) => sum + convertAmount(o.totalAmount, o.currency, 'EGP', settings),
+      0
+    );
+
+    const totalExpensesInTarget = reportExpenses.reduce(
+      (sum, ex) => sum + convertAmount(ex.amount, ex.currency, reportTargetCurrency, settings),
+      0
+    );
+    const totalExpensesAllEgp = reportExpenses.reduce(
+      (sum, ex) => sum + convertAmount(ex.amount, ex.currency, 'EGP', settings),
+      0
+    );
+    const netProfitInTarget = Number((totalRevenueInTarget - totalExpensesInTarget).toFixed(2));
+    const netProfitAllEgp = Number((totalRevenueAllEgp - totalExpensesAllEgp).toFixed(2));
+
+    const avgOrder = reportOrders.length > 0 ? totalRevenueInTarget / reportOrders.length : 0;
+    const lowStock = inventory.filter((i) => i.quantity <= i.minThreshold);
+
+    const itemCounts: Record<string, { name: string; qty: number; rev: number }> = {};
+    const paymentBreakdown: Record<string, number> = { card: 0, apple_pay: 0, instapay: 0, cash: 0 };
+    for (const o of reportOrders) {
+      paymentBreakdown[o.paymentMethod] = (paymentBreakdown[o.paymentMethod] || 0) + 1;
+      for (const it of o.items) {
+        if (!itemCounts[it.itemId]) {
+          itemCounts[it.itemId] = { name: it.name, qty: 0, rev: 0 };
+        }
+        itemCounts[it.itemId].qty += it.qty;
+        itemCounts[it.itemId].rev += convertAmount(
+          it.unitPrice * it.qty,
+          o.currency,
+          reportTargetCurrency,
+          settings
+        );
+      }
+    }
+    const topItems = Object.values(itemCounts)
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 6);
+
+    return {
+      totalRevenueInActiveCurrency: totalRevenueInTarget,
+      totalRevenueAllEgp,
+      totalExpensesInTarget,
+      totalExpensesAllEgp,
+      netProfitInTarget,
+      netProfitAllEgp,
+      treasuryByPaymentEgp,
+      perCurrencyTotals,
+      perCurrencyCounts,
+      ordersCount: reportOrders.length,
+      avgOrder,
+      lowStockCount: lowStock.length,
+      topItems,
+      paymentBreakdown,
+    };
+  }, [reportOrders, reportExpenses, inventory, reportTargetCurrency, settings]);
+
+  const openShift = useMemo(() => shifts.find((s) => s.status === 'open') || null, [shifts]);
+
+  const liveShiftMetrics = useMemo(() => {
+    const emptyCurr: Record<Currency, number> = { EGP: 0, EUR: 0, USD: 0 };
+    const emptyPay: Record<PaymentMethod, number> = { card: 0, apple_pay: 0, instapay: 0, cash: 0 };
+    if (!openShift) {
+      return {
+        shiftOrders: [] as CafeOrder[],
+        totalsByCurrency: emptyCurr,
+        totalsByPayment: emptyPay,
+        totalConvertedEgp: 0,
+        cashSalesEgp: 0,
+        expectedCashEgp: 0,
+      };
+    }
+    const openedMs = getOrderTimestampMs(openShift.openedAt);
+    const shiftOrders = orders.filter((o) => {
+      if (o.status === 'cancelled') return false;
+      return getOrderTimestampMs(o.createdAt) >= openedMs;
+    });
+    const totalsByCurrency: Record<Currency, number> = { EGP: 0, EUR: 0, USD: 0 };
+    const totalsByPayment: Record<PaymentMethod, number> = { card: 0, apple_pay: 0, instapay: 0, cash: 0 };
+    let totalConvertedEgp = 0;
+    let cashSalesEgp = 0;
+    for (const o of shiftOrders) {
+      totalsByCurrency[o.currency] = Number(((totalsByCurrency[o.currency] || 0) + o.totalAmount).toFixed(2));
+      const egpVal = convertAmount(o.totalAmount, o.currency, 'EGP', settings);
+      totalConvertedEgp += egpVal;
+      totalsByPayment[o.paymentMethod] = Number(((totalsByPayment[o.paymentMethod] || 0) + egpVal).toFixed(2));
+      if (o.paymentMethod === 'cash') {
+        cashSalesEgp += egpVal;
+      }
+    }
+    totalConvertedEgp = Number(totalConvertedEgp.toFixed(2));
+    cashSalesEgp = Number(cashSalesEgp.toFixed(2));
+    const expectedCashEgp = Number((openShift.openingCashEgp + cashSalesEgp).toFixed(2));
+    return {
+      shiftOrders,
+      totalsByCurrency,
+      totalsByPayment,
+      totalConvertedEgp,
+      cashSalesEgp,
+      expectedCashEgp,
+    };
+  }, [openShift, orders, settings]);
+
+  React.useEffect(() => {
+    if (openShift) {
+      setClosingCashInput(liveShiftMetrics.expectedCashEgp);
+    }
+  }, [openShift?.id, liveShiftMetrics.expectedCashEgp]);
+
+  const roleLabels: Record<StaffRole, string> = {
+    owner: t.roleOwner,
+    manager: t.roleManager,
+    cashier: t.roleCashier,
+    barista: t.roleBarista,
+  };
+
+  const allTabs: Array<{
+    id: AdminTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    roles: StaffRole[];
+  }> = [
+    { id: 'pos', label: t.tabPos, icon: ShoppingCart, roles: ['owner', 'manager', 'cashier'] },
+    { id: 'orders', label: t.tabOrders, icon: Coffee, roles: ['owner', 'manager', 'cashier', 'barista'] },
+    { id: 'expenses', label: t.tabExpenses, icon: Receipt, roles: ['owner', 'manager', 'cashier'] },
+    { id: 'menu', label: t.tabMenu, icon: Layers, roles: ['owner', 'manager'] },
+    { id: 'inventory', label: t.tabInventory, icon: Package, roles: ['owner', 'manager', 'barista'] },
+    { id: 'analytics', label: t.tabAnalytics, icon: BarChart3, roles: ['owner', 'manager', 'cashier'] },
+    { id: 'shifts', label: t.tabShifts, icon: Lock, roles: ['owner', 'manager', 'cashier'] },
+    { id: 'qr', label: t.tabQrStudio, icon: QrCode, roles: ['owner', 'manager'] },
+    { id: 'deals', label: t.tabDeals, icon: Tag, roles: ['owner', 'manager'] },
+    { id: 'backups', label: t.tabBackups, icon: Cloud, roles: ['owner', 'manager'] },
+    { id: 'settings', label: t.tabSettings, icon: Settings, roles: ['owner', 'manager'] },
+    { id: 'staff_audit', label: t.tabStaffAudit, icon: Shield, roles: ['owner', 'manager'] },
+  ];
+
+  const tabs = allTabs.filter((tb) => tb.roles.includes(staffRole));
+
+  React.useEffect(() => {
+    if (!tabs.some((tb) => tb.id === activeTab)) {
+      setActiveTab('orders');
+    }
+  }, [staffRole, activeTab, tabs]);
+
+  if (!isAdmin && !isDemoMode) {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-14">
+        <div className="bg-white border border-sky-100 rounded-3xl p-8 shadow-sm text-center space-y-5">
+          <div className="flex justify-center">
+            <CoastalLogo palette={settings.logoPalette} size={60} />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold text-[#06283D]">{t.adminSignInTitle}</h2>
+            <p className="mt-2 text-sm text-slate-600 leading-relaxed">{t.adminSignInSub}</p>
+            {userEmail && (
+              <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-1">
+                <p className="font-semibold">
+                  Signed in as {userEmail} (not yet added to Staff Roles).
+                </p>
+                {userUid && (
+                  <p className="font-mono-tabular break-all text-[11px] text-slate-700">
+                    UID: {userUid}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3 pt-2">
+            <button
+              onClick={onSignIn}
+              className="w-full min-h-[48px] px-5 rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#06283D] transition-colors cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>{t.signInGoogle}</span>
+            </button>
+            <button
+              onClick={onEnableDemo}
+              className="w-full min-h-[44px] px-5 rounded-xl border border-sky-200 text-[#0B4F6C] text-sm font-medium hover:bg-sky-50 transition-colors cursor-pointer"
+            >
+              {t.demoModeBtn}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const qrUrl = `${window.location.origin}/`;
+
+  const handleDownloadQrCard = () => {
+    const canvas = qrCanvasWrapperRef.current?.querySelector('canvas');
+    if (!canvas) return;
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = 520;
+    exportCanvas.height = 680;
+    const ctx = exportCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const pal = LOGO_PALETTES[settings.logoPalette] || LOGO_PALETTES.aegean;
+    const grad = ctx.createLinearGradient(0, 0, 520, 680);
+    grad.addColorStop(0, pal.bgFrom);
+    grad.addColorStop(1, pal.bgTo);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 520, 680);
+
+    // White card inner
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(36, 36, 448, 608, 28);
+    ctx.fill();
+
+    ctx.fillStyle = pal.bgFrom;
+    ctx.font = 'bold 26px Outfit, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(settings.cafeName, 260, 102);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '15px sans-serif';
+    ctx.fillText(`${t.singleQrLabel} · ${t.noLoginBadge}`, 260, 134);
+
+    ctx.drawImage(canvas, 110, 170, 300, 300);
+
+    ctx.fillStyle = pal.accentHex;
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText('SCAN FOR 5-LANGUAGE MENU', 260, 522);
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '13px monospace';
+    ctx.fillText('EGP · EUR · USD  |  AR · EN · FR · DE · RU', 260, 558);
+
+    const link = document.createElement('a');
+    link.download = `Freshly_Premier_Beveridge_Co_Unified_QR.png`;
+    link.href = exportCanvas.toDataURL('image/png');
+    link.click();
+  };
+
+  const handleSaveReport = () => {
+    const today = getTodayDateString();
+    const currentEurToEgp = Number(
+      ((settings.rateEgpPerUsd || 50) / (settings.rateEurPerUsd || 0.925926)).toFixed(2)
+    );
+    const metaLines = [
+      `"${settings.cafeName}"`,
+      `"Report Period","${reportBounds.label}"`,
+      `"FX Rates","1 USD = ${settings.rateEgpPerUsd} EGP | 1 EUR = ${currentEurToEgp} EGP"`,
+      `"EGP Total",${analytics.perCurrencyTotals.EGP}`,
+      `"EUR Total",${analytics.perCurrencyTotals.EUR.toFixed(2)}`,
+      `"USD Total",${analytics.perCurrencyTotals.USD.toFixed(2)}`,
+      `"All Converted to EGP",${analytics.totalRevenueAllEgp}`,
+      `"Total Expenses (EGP)",${analytics.totalExpensesAllEgp}`,
+      `"Net Profit (EGP)",${analytics.netProfitAllEgp}`,
+      '',
+    ];
+    const header = 'OrderNumber,Room,Guest,DateTime,Currency,OriginalTotal,EGP_Equivalent,PaymentMethod,PaymentStatus,Status\n';
+    const rows = reportOrders
+      .map((o) => {
+        const dt = new Date(getOrderTimestampMs(o.createdAt)).toLocaleString();
+        const egpVal = convertAmount(o.totalAmount, o.currency, 'EGP', settings);
+        return `"${o.orderNumber}","${o.tableNumber}","${o.customerAlias.replace(/"/g, '""')}","${dt}",${o.currency},${o.totalAmount},${egpVal},${o.paymentMethod},${o.paymentStatus},${o.status}`;
+      })
+      .join('\n');
+    const blob = new Blob(['\uFEFF' + metaLines.join('\n') + header + rows], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Freshly_Premier_Beveridge_Co_Report_${reportPeriod}_${today}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setReportSavedToast(true);
+    setTimeout(() => setReportSavedToast(false), 2500);
+  };
+
+  const handleApplyInlineFxRates = async () => {
+    const safeUsd = Math.max(1, Number(fxUsdToEgp) || 50);
+    const safeEur = Math.max(1, Number(fxEurToEgp) || 54);
+    const nextEurPerUsd = Number((safeUsd / safeEur).toFixed(6));
+    await onSaveSettings({
+      ...settings,
+      rateEgpPerUsd: safeUsd,
+      rateEurPerUsd: nextEurPerUsd,
+    });
+  };
+
+  const recalculateOrderDraft = (draft: CafeOrder, nextCurrency?: Currency): CafeOrder => {
+    const targetCurr = nextCurrency || draft.currency;
+    const convertedItems: OrderItem[] =
+      nextCurrency && nextCurrency !== draft.currency
+        ? draft.items.map((it) => ({
+            ...it,
+            unitPrice: convertAmount(it.unitPrice, draft.currency, nextCurrency, settings),
+          }))
+        : draft.items;
+    const subtotal = Number(
+      convertedItems.reduce((sum, it) => sum + it.unitPrice * it.qty, 0).toFixed(2)
+    );
+    const taxAmount = Number(((subtotal * settings.taxPercent) / 100).toFixed(2));
+    const serviceAmount = Number(((subtotal * settings.serviceFeePercent) / 100).toFixed(2));
+    const totalAmount = Number((subtotal + taxAmount + serviceAmount).toFixed(2));
+    return {
+      ...draft,
+      currency: targetCurr,
+      items: convertedItems,
+      subtotal,
+      taxAmount,
+      serviceAmount,
+      totalAmount,
+    };
+  };
+
+  const openNewItemModal = () => {
+    const firstCat = categories[0]?.id || 'cat_hot_coffee';
+    const firstInv = inventory[0]?.id || 'inv_espresso_beans';
+    setEditingItem({
+      id: `item_${Date.now()}`,
+      categoryId: firstCat,
+      priceUsd: 4.5,
+      priceEgp: Math.round(4.5 * settings.rateEgpPerUsd),
+      priceEur: Number((4.5 * settings.rateEurPerUsd).toFixed(2)),
+      imageUrl: '/src/assets/images/drink_aegean_espresso_1796023590383.jpg',
+      available: true,
+      featured: false,
+      prepMinutes: 5,
+      calories: 120,
+      inventoryId: firstInv,
+      nameAr: '',
+      nameEn: '',
+      nameFr: '',
+      nameDe: '',
+      nameRu: '',
+      descAr: '',
+      descEn: '',
+      descFr: '',
+      descDe: '',
+      descRu: '',
+    });
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-28 space-y-6">
+      {/* Status / Sync Bar */}
+      <div className="bg-white border border-sky-100 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <CoastalLogo palette={settings.logoPalette} size={38} />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-bold text-[#06283D]">
+                {isAdmin ? userEmail : t.demoModeBanner}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#0B4F6C]">
+                {roleLabels[staffRole]}
+              </span>
+            </div>
+            <div className="text-xs text-slate-500">
+              {settings.cafeName} · {orders.length} {t.ordersCount} · {items.length} Menu Items
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {pendingSyncCount > 0 && (
+            <button
+              type="button"
+              onClick={onSyncOfflineQueue}
+              className="min-h-[40px] px-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-800 flex items-center gap-1.5 hover:bg-amber-100 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>
+                {t.offlineSyncQueue} ({pendingSyncCount}) · {t.syncNow}
+              </span>
+            </button>
+          )}
+          {isDemoMode && !isAdmin && onPreviewRoleChange && (
+            <select
+              aria-label="Preview Role"
+              value={staffRole}
+              onChange={(e) => onPreviewRoleChange(e.target.value as StaffRole)}
+              className="min-h-[40px] px-3 rounded-xl border border-sky-200 bg-[#F4FAFC] text-xs font-semibold text-[#06283D] cursor-pointer"
+            >
+              <option value="owner">{t.roleOwner}</option>
+              <option value="manager">{t.roleManager}</option>
+              <option value="cashier">{t.roleCashier}</option>
+              <option value="barista">{t.roleBarista}</option>
+            </select>
+          )}
+          {canSeedCloud && (
+            <button
+              onClick={async () => {
+                setSeeding(true);
+                try {
+                  await onSeedCloud();
+                } finally {
+                  setSeeding(false);
+                }
+              }}
+              disabled={seeding}
+              className="min-h-[40px] px-3.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] flex items-center gap-1.5 hover:bg-sky-100 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
+              <span>{t.seedCloudBtn}</span>
+            </button>
+          )}
+          <button
+            onClick={() => playOrderAlertChime('new_order')}
+            className="min-h-[40px] px-3.5 rounded-xl border border-sky-200 text-xs font-medium text-[#06283D] flex items-center gap-1.5 hover:bg-sky-50 cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5 text-[#0284C7]" />
+            <span>{t.kitchenBellTest}</span>
+          </button>
+          {isAdmin ? (
+            <button
+              onClick={onSignOut}
+              className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 flex items-center gap-1.5 hover:bg-slate-50 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>{t.signOut}</span>
+            </button>
+          ) : (
+            <button
+              onClick={onSignIn}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#0B4F6C] text-white text-xs font-medium flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>{t.signInGoogle}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Admin Navigation Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {tabs.map((tb) => {
+          const Icon = tb.icon;
+          const active = activeTab === tb.id;
+          return (
+            <button
+              key={tb.id}
+              onClick={() => setActiveTab(tb.id)}
+              className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                active
+                  ? 'bg-[#06283D] text-white'
+                  : 'bg-white border border-sky-100 text-slate-700 hover:bg-sky-50'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{tb.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 0: POS CASHIER WORKSPACE */}
+      {activeTab === 'pos' && canEditInvoices && (
+        <PosCashierPanel
+          lang={lang}
+          currency={currency}
+          settings={settings}
+          categories={categories}
+          items={items}
+          onChangeLang={onChangeLang}
+          onChangeCurrency={onChangeCurrency}
+          onCompleteOrder={onSavePosOrder}
+          onOpenReceipt={onOpenReceipt}
+          onNavigateTab={(tb) => setActiveTab(tb)}
+          onBackToMenu={onBackToMenu}
+          onSignOut={onSignOut}
+        />
+      )}
+
+      {/* TAB 1: ORDERS & KITCHEN POS + PAST SALES CRUD */}
+      {activeTab === 'orders' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {(['all', 'pending', 'preparing', 'ready', 'served', 'cancelled'] as const).map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setOrderFilter(st)}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                    orderFilter === st
+                      ? 'bg-[#0284C7] text-white'
+                      : 'bg-white border border-sky-100 text-slate-600 hover:bg-sky-50'
+                  }`}
+                >
+                  {st === 'all' ? t.allCategories : st}
+                </button>
+              ))}
+            </div>
+
+            {canEditInvoices && (
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultItem = items[0];
+                  const localDt = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+                    .toISOString()
+                    .slice(0, 16);
+                  const unitP = defaultItem ? defaultItem.priceEgp : 300;
+                  const sub = unitP;
+                  const taxA = Number(((sub * settings.taxPercent) / 100).toFixed(2));
+                  const srvA = Number(((sub * settings.serviceFeePercent) / 100).toFixed(2));
+                  setIsNewPastOrder(true);
+                  setOrderDateInput(localDt);
+                  setEditingOrder({
+                    id: `past_${Date.now()}`,
+                    orderNumber: `PAST-${String(Math.floor(1000 + Math.random() * 9000))}`,
+                    tableNumber: '101',
+                    customerAlias: 'Past Guest',
+                    items: defaultItem
+                      ? [{ itemId: defaultItem.id, name: getItemName(defaultItem, lang), qty: 1, unitPrice: unitP }]
+                      : [{ itemId: 'custom_item', name: 'Drink', qty: 1, unitPrice: 300 }],
+                    currency: 'EGP',
+                    subtotal: sub,
+                    taxAmount: taxA,
+                    serviceAmount: srvA,
+                    totalAmount: Number((sub + taxA + srvA).toFixed(2)),
+                    paymentMethod: 'cash',
+                    paymentStatus: 'paid',
+                    paymentRef: `PAST-${Date.now().toString().slice(-6)}`,
+                    status: 'served',
+                    language: lang,
+                    notes: '',
+                    createdAt: new Date().toISOString(),
+                  });
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer shadow-xs"
+              >
+                <Plus className="w-4 h-4 text-[#FCE588]" />
+                <span>{t.addPastOrder}</span>
+              </button>
+            )}
+          </div>
+
+          {filteredOrders.length === 0 ? (
+            <div className="bg-white border border-sky-100 rounded-2xl p-10 text-center text-sm text-slate-500">
+              {t.noActiveOrder}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredOrders.map((order) => {
+                const eq = getAllCurrencyEquivalents(order.totalAmount, order.currency, settings);
+                return (
+                  <div
+                    key={order.id}
+                    className="bg-white border border-sky-100 rounded-2xl p-5 space-y-4 shadow-xs"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-xs text-slate-500 font-mono-tabular">
+                          #{order.orderNumber} · {t.roomLabel} {order.tableNumber} · {order.language.toUpperCase()}
+                        </div>
+                        <h4 className="text-base font-bold text-[#06283D] mt-0.5">
+                          {order.customerAlias}
+                        </h4>
+                        <div className="text-[11px] text-slate-400 font-mono-tabular mt-0.5">
+                          {new Date(getOrderTimestampMs(order.createdAt)).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="text-end">
+                        <div className="text-base font-bold text-[#0B4F6C] tabular-nums">
+                          {formatMoney(order.totalAmount, order.currency, lang)}
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-mono-tabular">
+                          {eq.EGP} EGP · €{eq.EUR.toFixed(2)} · ${eq.USD.toFixed(2)}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {order.status} · {order.paymentStatus}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#F4FAFC] rounded-xl p-3 space-y-1.5 text-xs">
+                      {order.items.map((it, idx) => (
+                        <div key={`${it.itemId}_${idx}`} className="flex justify-between">
+                          <span className="font-medium text-[#06283D]">
+                            {it.qty}× {it.name}
+                          </span>
+                          <span className="tabular-nums text-slate-600">
+                            {formatMoney(it.unitPrice * it.qty, order.currency, lang)}
+                          </span>
+                        </div>
+                      ))}
+                      {order.notes && (
+                        <div className="pt-1.5 border-t border-sky-100 text-slate-500">{order.notes}</div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {order.status === 'pending' && (
+                        <button
+                          onClick={() => onUpdateOrderStatus(order, 'preparing')}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#0284C7] text-white text-xs font-medium hover:bg-[#0369A1] cursor-pointer"
+                        >
+                          {t.markPreparing}
+                        </button>
+                      )}
+                      {order.status === 'preparing' && (
+                        <button
+                          onClick={() => onUpdateOrderStatus(order, 'ready')}
+                          className="min-h-[38px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
+                        >
+                          {t.markReady}
+                        </button>
+                      )}
+                      {order.status === 'ready' && (
+                        <button
+                          onClick={() => onUpdateOrderStatus(order, 'served')}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#0B4F6C] text-white text-xs font-medium hover:bg-[#06283D] cursor-pointer"
+                        >
+                          {t.markServed}
+                        </button>
+                      )}
+                      {canEditInvoices && order.paymentStatus === 'pending_cash' && (
+                        <button
+                          onClick={() => onUpdateOrderStatus(order, order.status, 'paid')}
+                          className="min-h-[38px] px-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-medium cursor-pointer"
+                        >
+                          {t.markPaid}
+                        </button>
+                      )}
+                      {canEditInvoices && (
+                        <button
+                          onClick={() => {
+                            setIsNewPastOrder(false);
+                            const ms = getOrderTimestampMs(order.createdAt);
+                            const localDt = new Date(ms - new Date().getTimezoneOffset() * 60000)
+                              .toISOString()
+                              .slice(0, 16);
+                            setOrderDateInput(localDt);
+                            setEditingOrder({
+                              ...order,
+                              items: order.items.map((it) => ({ ...it })),
+                            });
+                          }}
+                          className="min-h-[38px] px-3 rounded-lg border border-sky-200 bg-sky-50 text-[#0B4F6C] text-xs font-semibold flex items-center gap-1 hover:bg-sky-100 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>{t.editInvoice}</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => onOpenReceipt(order)}
+                        className="min-h-[38px] px-3 rounded-lg border border-sky-200 text-[#0B4F6C] text-xs font-medium flex items-center gap-1 hover:bg-sky-50 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>{t.printThermal}</span>
+                      </button>
+                      {canEditInvoices && order.status !== 'served' && order.status !== 'cancelled' && (
+                        <button
+                          onClick={() => onUpdateOrderStatus(order, 'cancelled')}
+                          className="min-h-[38px] px-3 rounded-lg border border-amber-200 text-amber-700 text-xs font-medium hover:bg-amber-50 cursor-pointer"
+                        >
+                          {t.cancelOrder}
+                        </button>
+                      )}
+                      {canEditInvoices && (
+                        <button
+                          onClick={() => onDeleteOrder(order)}
+                          className="min-h-[38px] px-3 rounded-lg border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-1 hover:bg-rose-50 cursor-pointer"
+                          title={t.deleteOrder}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t.deleteItem}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: OPERATING EXPENSES MANAGEMENT */}
+      {activeTab === 'expenses' && canEditInvoices && (() => {
+        const expCatLabels: Record<ExpenseItem['category'], string> = {
+          ingredients: t.catIngredients,
+          utilities: t.catUtilities,
+          salaries: t.catSalaries,
+          rent: t.catRent,
+          maintenance: t.catMaintenance,
+          other: t.catOther,
+        };
+        const visibleExpenses =
+          expenseCatFilter === 'all'
+            ? expenses
+            : expenses.filter((ex) => ex.category === expenseCatFilter);
+        const totalExpEgp = visibleExpenses.reduce(
+          (sum, ex) => sum + convertAmount(ex.amount, ex.currency, 'EGP', settings),
+          0
+        );
+        const totalExpUsd = convertAmount(totalExpEgp, 'EGP', 'USD', settings);
+        const totalExpEur = convertAmount(totalExpEgp, 'EGP', 'EUR', settings);
+
+        return (
+          <div className="space-y-6">
+            {/* Summary Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="text-xs text-slate-500">{t.totalExpenses}</div>
+                <div className="mt-2 text-2xl font-bold text-rose-700 tabular-nums">
+                  {formatMoney(totalExpEgp, 'EGP', lang)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 font-mono-tabular">
+                  ≈ €{totalExpEur.toFixed(2)} · ${totalExpUsd.toFixed(2)}
+                </div>
+              </div>
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="text-xs text-slate-500">{t.tabExpenses}</div>
+                <div className="mt-2 text-2xl font-bold text-[#06283D] tabular-nums">
+                  {visibleExpenses.length}
+                </div>
+              </div>
+              <div className="bg-white border border-sky-100 rounded-2xl p-5 flex items-center justify-between">
+                <div>
+                  <div className="text-xs text-slate-500">{t.addExpense}</div>
+                  <div className="text-xs text-slate-400 mt-1">{t.expenseDate}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewExpense(true);
+                    setEditingExpense({
+                      id: `exp_${Date.now()}`,
+                      title: '',
+                      category: 'ingredients',
+                      amount: 0,
+                      currency: 'EGP',
+                      notes: '',
+                      date: getTodayDateString(),
+                      createdBy: userEmail || 'staff',
+                    });
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-[#FCE588]" />
+                  <span>{t.addExpense}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Category Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setExpenseCatFilter('all')}
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  expenseCatFilter === 'all'
+                    ? 'bg-[#06283D] text-white'
+                    : 'bg-white border border-sky-100 text-slate-600 hover:bg-sky-50'
+                }`}
+              >
+                {t.allCategories}
+              </button>
+              {(['ingredients', 'utilities', 'salaries', 'rent', 'maintenance', 'other'] as const).map(
+                (cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setExpenseCatFilter(cat)}
+                    className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                      expenseCatFilter === cat
+                        ? 'bg-[#0284C7] text-white'
+                        : 'bg-white border border-sky-100 text-slate-600 hover:bg-sky-50'
+                    }`}
+                  >
+                    {expCatLabels[cat]}
+                  </button>
+                )
+              )}
+            </div>
+
+            {/* Expenses Ledger Table */}
+            <div className="bg-white border border-sky-100 rounded-2xl overflow-x-auto">
+              <table className="w-full text-start text-xs sm:text-sm">
+                <thead className="bg-[#F4FAFC] border-b border-sky-100 text-slate-600">
+                  <tr>
+                    <th className="py-3.5 px-4 text-start font-semibold">{t.expenseDate}</th>
+                    <th className="py-3.5 px-4 text-start font-semibold">{t.expenseTitle}</th>
+                    <th className="py-3.5 px-4 text-start font-semibold">{t.expenseCategory}</th>
+                    <th className="py-3.5 px-4 text-end font-semibold">{t.expenseAmount}</th>
+                    <th className="py-3.5 px-4 text-end font-semibold">EGP</th>
+                    <th className="py-3.5 px-4 text-end font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sky-50">
+                  {visibleExpenses.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-500">
+                        {t.noExpensesYet}
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleExpenses.map((ex) => (
+                      <tr key={ex.id} className="hover:bg-sky-50/40">
+                        <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600 whitespace-nowrap">
+                          {ex.date}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-[#06283D]">{ex.title}</div>
+                          {ex.notes && <div className="text-[11px] text-slate-400">{ex.notes}</div>}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600">
+                          {expCatLabels[ex.category] || ex.category}
+                        </td>
+                        <td className="py-3 px-4 text-end font-bold tabular-nums text-rose-700">
+                          {formatMoney(ex.amount, ex.currency, lang)}
+                        </td>
+                        <td className="py-3 px-4 text-end font-semibold tabular-nums text-[#0B4F6C]">
+                          {formatMoney(convertAmount(ex.amount, ex.currency, 'EGP', settings), 'EGP', lang)}
+                        </td>
+                        <td className="py-3 px-4 text-end">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsNewExpense(false);
+                                setEditingExpense({ ...ex });
+                              }}
+                              className="min-h-[34px] px-2.5 rounded-lg border border-sky-200 bg-sky-50 text-[#0B4F6C] text-xs font-semibold hover:bg-sky-100 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteExpense(ex)}
+                              className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 text-rose-600 text-xs hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* TAB 2: MENU & PHOTO STUDIO */}
+      {activeTab === 'menu' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap justify-between items-center gap-3">
+            <h3 className="text-base font-bold text-[#06283D]">
+              {t.tabMenu} ({items.length})
+            </h3>
+            <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
+              <div className="relative min-w-[180px]">
+                <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
+                <input
+                  type="search"
+                  value={menuSearch}
+                  onChange={(e) => setMenuSearch(e.target.value)}
+                  placeholder={t.searchPlaceholder}
+                  className="min-h-[40px] ps-9 pe-3 rounded-xl border border-sky-200 bg-white text-xs"
+                />
+              </div>
+              <select
+                value={menuCatFilter}
+                onChange={(e) => setMenuCatFilter(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl border border-sky-200 bg-white text-xs font-semibold"
+              >
+                <option value="all">{t.allCategories}</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {getCategoryName(c, lang)}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={openNewItemModal}
+                className="min-h-[40px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-medium flex items-center gap-2 hover:bg-[#06283D] cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t.addMenuItem}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {items
+              .filter((it) => {
+                if (menuCatFilter !== 'all' && it.categoryId !== menuCatFilter) return false;
+                if (!menuSearch.trim()) return true;
+                const q = menuSearch.toLowerCase();
+                return (
+                  getItemName(it, lang).toLowerCase().includes(q) ||
+                  it.nameEn.toLowerCase().includes(q) ||
+                  it.nameAr.toLowerCase().includes(q)
+                );
+              })
+              .map((item) => {
+                const cat = categories.find((c) => c.id === item.categoryId);
+                return (
+                  <div
+                    key={item.id}
+                    className="bg-white border border-sky-100 rounded-2xl overflow-hidden flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="aspect-[4/3] bg-sky-50 relative">
+                        <img
+                          src={item.imageUrl}
+                          alt={getItemName(item, lang)}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="p-4">
+                        <div className="text-xs text-slate-500">
+                          {cat ? getCategoryName(cat, lang) : ''} · {item.available ? 'Active' : 'Hidden'}
+                        </div>
+                        <div className="text-sm font-bold text-[#06283D] mt-1">
+                          {getItemName(item, lang)}
+                        </div>
+                        <div className="mt-2 text-xs font-mono-tabular text-[#0B4F6C]">
+                          {item.priceEgp} EGP · €{item.priceEur.toFixed(2)} · ${item.priceUsd.toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="px-4 pb-4 flex items-center gap-2">
+                      <button
+                        onClick={() => setQuickPriceItem({ ...item })}
+                        className="min-h-[40px] px-3 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>{t.editPrice}</span>
+                      </button>
+                      <button
+                        onClick={() => setEditingItem({ ...item })}
+                        className="flex-1 min-h-[40px] rounded-xl bg-sky-50 border border-sky-200 text-[#0B4F6C] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-sky-100 cursor-pointer"
+                      >
+                        <span>{t.editMenuItem}</span>
+                      </button>
+                      <button
+                        onClick={() => onDeleteMenuItem(item.id)}
+                        className="min-h-[40px] min-w-[40px] rounded-xl border border-rose-200 text-rose-600 flex items-center justify-center hover:bg-rose-50 cursor-pointer"
+                        aria-label={t.deleteItem}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: SMART INVENTORY & DRINK COSTING */}
+      {activeTab === 'inventory' && (
+        <div className="space-y-6">
+          {canManageCatalog && (
+            <div className="bg-white border border-sky-100 rounded-2xl p-5">
+              <h3 className="text-sm font-bold text-[#06283D] mb-4">{t.addInventoryItem}</h3>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newInvNameEn.trim() || !newInvSku.trim()) return;
+                  await onSaveInventoryItem({
+                    id: `inv_${Date.now()}`,
+                    sku: newInvSku.trim().toUpperCase(),
+                    nameAr: newInvNameAr.trim() || newInvNameEn.trim(),
+                    nameEn: newInvNameEn.trim(),
+                    unit: 'servings',
+                    quantity: Number(newInvQty),
+                    minThreshold: Number(newInvMin),
+                    costPerUnitUsd: Number(newInvCostUsd) || 1.0,
+                    supplier: 'Coastal Supply',
+                  });
+                  setNewInvNameAr('');
+                  setNewInvNameEn('');
+                  setNewInvSku('');
+                }}
+                className="grid grid-cols-1 sm:grid-cols-6 gap-3"
+              >
+                <input
+                  type="text"
+                  required
+                  placeholder="SKU (e.g. COF-09)"
+                  value={newInvSku}
+                  onChange={(e) => setNewInvSku(e.target.value)}
+                  className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Name (EN)"
+                  value={newInvNameEn}
+                  onChange={(e) => setNewInvNameEn(e.target.value)}
+                  className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="الاسم (AR)"
+                  value={newInvNameAr}
+                  onChange={(e) => setNewInvNameAr(e.target.value)}
+                  className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Qty"
+                  value={newInvQty}
+                  onChange={(e) => setNewInvQty(Number(e.target.value))}
+                  className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="0.05"
+                  placeholder="Cost USD"
+                  value={newInvCostUsd}
+                  onChange={(e) => setNewInvCostUsd(Number(e.target.value))}
+                  className="min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[42px] rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
+                >
+                  {t.addInventoryItem}
+                </button>
+              </form>
+            </div>
+          )}
+
+          <div className="bg-white border border-sky-100 rounded-2xl overflow-x-auto">
+            <table className="w-full text-start text-xs sm:text-sm">
+              <thead className="bg-[#F4FAFC] border-b border-sky-100 text-slate-600">
+                <tr>
+                  <th className="py-3.5 px-4 text-start font-semibold">SKU</th>
+                  <th className="py-3.5 px-4 text-start font-semibold">Item</th>
+                  <th className="py-3.5 px-4 text-end font-semibold">Qty</th>
+                  <th className="py-3.5 px-4 text-end font-semibold">{t.unitCost}</th>
+                  <th className="py-3.5 px-4 text-end font-semibold">Threshold</th>
+                  <th className="py-3.5 px-4 text-start font-semibold">Status</th>
+                  <th className="py-3.5 px-4 text-end font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-sky-50">
+                {inventory.map((inv) => {
+                  const isLow = inv.quantity <= inv.minThreshold;
+                  const unitCostEgp = Math.round(inv.costPerUnitUsd * (settings.rateEgpPerUsd || 50));
+                  return (
+                    <tr key={inv.id} className="hover:bg-sky-50/40">
+                      <td className="py-3 px-4 font-mono-tabular text-xs text-slate-500">{inv.sku}</td>
+                      <td className="py-3 px-4 font-medium text-[#06283D]">
+                        <div>{lang === 'ar' ? inv.nameAr : inv.nameEn}</div>
+                        <div className="text-[10px] text-slate-400">{inv.supplier}</div>
+                      </td>
+                      <td className="py-3 px-4 text-end font-semibold tabular-nums">
+                        {inv.quantity} {inv.unit}
+                      </td>
+                      <td className="py-3 px-4 text-end font-mono-tabular text-xs text-slate-700">
+                        ${inv.costPerUnitUsd.toFixed(2)} ({unitCostEgp} EGP)
+                      </td>
+                      <td className="py-3 px-4 text-end tabular-nums text-slate-500">
+                        {inv.minThreshold}
+                      </td>
+                      <td className="py-3 px-4">
+                        {isLow ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>{t.lowStockAlert}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>OK</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-end">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() =>
+                              onSaveInventoryItem({ ...inv, quantity: inv.quantity + 10 })
+                            }
+                            className="min-h-[34px] px-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] hover:bg-sky-100 cursor-pointer"
+                          >
+                            {t.restockPlus10}
+                          </button>
+                          {canManageCatalog && (
+                            <>
+                              <button
+                                onClick={() => setEditingInv({ ...inv })}
+                                className="min-h-[34px] px-2.5 rounded-lg border border-sky-200 text-[#0B4F6C] hover:bg-sky-50 cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => onDeleteInventoryItem(inv.id)}
+                                className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Drink Costing & Profit Margin Table */}
+          <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between">
+              <h4 className="text-sm font-bold text-[#06283D]">{t.drinkCostAnalysis}</h4>
+              <span className="text-xs text-slate-500">{items.length} items</span>
+            </div>
+            <div className="overflow-x-auto max-h-[360px]">
+              <table className="w-full text-start text-xs">
+                <thead className="bg-sky-50/50 border-b border-sky-100 text-slate-600 sticky top-0">
+                  <tr>
+                    <th className="py-2.5 px-4 text-start font-semibold">{t.itemCol}</th>
+                    <th className="py-2.5 px-4 text-start font-semibold">SKU</th>
+                    <th className="py-2.5 px-4 text-end font-semibold">{t.sellingPrice}</th>
+                    <th className="py-2.5 px-4 text-end font-semibold">{t.unitCost}</th>
+                    <th className="py-2.5 px-4 text-end font-semibold">{t.profitMargin}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sky-50">
+                  {items.map((it) => {
+                    const linkedInv = inventory.find((iv) => iv.id === it.inventoryId);
+                    const costEgp = linkedInv
+                      ? Math.round(linkedInv.costPerUnitUsd * (settings.rateEgpPerUsd || 50))
+                      : Math.round(it.priceEgp * 0.25);
+                    const marginEgp = Math.max(0, it.priceEgp - costEgp);
+                    const marginPct = it.priceEgp > 0 ? Math.round((marginEgp / it.priceEgp) * 100) : 0;
+                    return (
+                      <tr key={`cost_${it.id}`} className="hover:bg-sky-50/40">
+                        <td className="py-2.5 px-4 font-semibold text-[#06283D]">
+                          {getItemName(it, lang)}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono-tabular text-slate-500">
+                          {linkedInv?.sku || it.inventoryId || '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-end font-bold tabular-nums">
+                          {formatMoney(it.priceEgp, 'EGP', lang)}
+                        </td>
+                        <td className="py-2.5 px-4 text-end tabular-nums text-rose-700">
+                          {formatMoney(costEgp, 'EGP', lang)}
+                        </td>
+                        <td className="py-2.5 px-4 text-end font-bold tabular-nums text-emerald-700">
+                          {formatMoney(marginEgp, 'EGP', lang)} ({marginPct}%)
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: SALES REPORTS & FX ANALYTICS */}
+      {activeTab === 'analytics' && (
+        <div className="space-y-6">
+          {/* Controls Bar: Period Filters, Currency Conversion, Inline FX Rate Editor, Save & Print */}
+          <div className="no-print bg-white border border-sky-100 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#0284C7]" />
+                {(
+                  [
+                    { id: 'daily', label: t.reportDaily },
+                    { id: 'weekly', label: t.reportWeekly },
+                    { id: 'monthly', label: t.reportMonthly },
+                    { id: 'custom', label: t.reportCustom },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setReportPeriod(p.id)}
+                    className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                      reportPeriod === p.id
+                        ? 'bg-[#06283D] text-white'
+                        : 'bg-[#F4FAFC] border border-sky-200 text-[#06283D] hover:bg-sky-100'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveReport}
+                  className="min-h-[38px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] flex items-center gap-1.5 hover:bg-sky-100 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{t.saveReport}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    document.body.dataset.printTarget = 'report';
+                    window.print();
+                  }}
+                  className="min-h-[38px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{t.exportPdf}</span>
+                </button>
+                {reportSavedToast && (
+                  <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
+                    <FileCheck className="w-4 h-4" />
+                    OK
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {reportPeriod === 'custom' && (
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-sky-50 text-xs">
+                <label className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-600">{t.reportFrom}:</span>
+                  <input
+                    type="date"
+                    value={customFrom}
+                    onChange={(e) => setCustomFrom(e.target.value)}
+                    className="min-h-[38px] px-3 rounded-lg border border-sky-200 bg-[#F4FAFC]"
+                  />
+                </label>
+                <label className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-600">{t.reportTo}:</span>
+                  <input
+                    type="date"
+                    value={customTo}
+                    onChange={(e) => setCustomTo(e.target.value)}
+                    className="min-h-[38px] px-3 rounded-lg border border-sky-200 bg-[#F4FAFC]"
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-sky-100 flex flex-wrap items-center justify-between gap-4">
+              {/* Currency Display Mode */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReportCurrencyMode('original')}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-medium border cursor-pointer ${
+                    reportCurrencyMode === 'original'
+                      ? 'bg-sky-50 border-[#0284C7] text-[#06283D] font-semibold'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {t.keepOriginalCurrencies}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportCurrencyMode('egp')}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-medium border cursor-pointer ${
+                    reportCurrencyMode === 'egp'
+                      ? 'bg-sky-50 border-[#0284C7] text-[#06283D] font-semibold'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {t.convertAllToEgp}
+                </button>
+              </div>
+
+              {/* Inline Editable Exchange Rates (Owner / Manager only) */}
+              {canManageCatalog && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <label className="flex items-center gap-1.5 bg-[#F4FAFC] border border-sky-200 rounded-xl px-3 min-h-[38px]">
+                    <span className="text-slate-600 font-medium">{t.rateUsdToEgp}:</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="1"
+                      value={fxUsdToEgp}
+                      onChange={(e) => setFxUsdToEgp(Number(e.target.value))}
+                      className="w-16 bg-transparent font-bold text-[#06283D] tabular-nums focus:outline-none text-center"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 bg-[#F4FAFC] border border-sky-200 rounded-xl px-3 min-h-[38px]">
+                    <span className="text-slate-600 font-medium">{t.rateEurToEgp}:</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="1"
+                      value={fxEurToEgp}
+                      onChange={(e) => setFxEurToEgp(Number(e.target.value))}
+                      className="w-16 bg-transparent font-bold text-[#06283D] tabular-nums focus:outline-none text-center"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleApplyInlineFxRates}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[#0284C7] text-white font-semibold hover:bg-[#0369A1] cursor-pointer"
+                  >
+                    {t.saveChanges}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Printable Formatted Report Container */}
+          <div id="formatted-report-print-area" className="space-y-6">
+            {/* Report Print Header */}
+            <div className="bg-white border border-sky-100 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <CoastalLogo palette={settings.logoPalette} size={44} />
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-[#06283D]">{settings.cafeName}</h3>
+                  <div className="text-xs text-slate-500">
+                    {t.tabAnalytics} · {reportBounds.label}
+                  </div>
+                </div>
+              </div>
+              <div className="text-end text-xs text-slate-600 font-mono-tabular space-y-0.5">
+                <div>
+                  1 USD = {settings.rateEgpPerUsd} EGP · 1 EUR ={' '}
+                  {Number(
+                    ((settings.rateEgpPerUsd || 50) / (settings.rateEurPerUsd || 0.925926)).toFixed(2)
+                  )}{' '}
+                  EGP
+                </div>
+                <div>
+                  {reportCurrencyMode === 'egp' ? t.convertAllToEgp : t.keepOriginalCurrencies} ·{' '}
+                  {new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}
+                </div>
+              </div>
+            </div>
+
+            {/* KPI Cards: Revenue, Expenses, Net Profit, Orders */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>{t.totalRevenue}</span>
+                  <TrendingUp className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-[#06283D] tabular-nums">
+                  {formatMoney(analytics.totalRevenueInActiveCurrency, reportTargetCurrency, lang)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  ≈ {formatMoney(analytics.totalRevenueAllEgp, 'EGP', lang)}
+                </div>
+              </div>
+
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>{t.totalExpenses}</span>
+                  <TrendingDown className="w-4 h-4 text-rose-600" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-rose-700 tabular-nums">
+                  {formatMoney(analytics.totalExpensesInTarget, reportTargetCurrency, lang)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  ≈ {formatMoney(analytics.totalExpensesAllEgp, 'EGP', lang)}
+                </div>
+              </div>
+
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>{t.netProfit}</span>
+                  <DollarSign className="w-4 h-4 text-[#0284C7]" />
+                </div>
+                <div
+                  className={`mt-2 text-2xl font-bold tabular-nums ${
+                    analytics.netProfitAllEgp >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {formatMoney(analytics.netProfitInTarget, reportTargetCurrency, lang)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  ≈ {formatMoney(analytics.netProfitAllEgp, 'EGP', lang)}
+                </div>
+              </div>
+
+              <div className="bg-white border border-sky-100 rounded-2xl p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>{t.ordersCount}</span>
+                  <Wallet className="w-4 h-4 text-[#0B4F6C]" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-[#06283D] tabular-nums">
+                  {analytics.ordersCount}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  {t.avgOrderValue}: {formatMoney(analytics.avgOrder, reportTargetCurrency, lang)}
+                </div>
+              </div>
+            </div>
+
+            {/* Treasury & Multi-Currency Breakdown Strip */}
+            <div className="bg-white border border-sky-100 rounded-2xl p-5 space-y-3">
+              <h4 className="text-sm font-bold text-[#06283D]">{t.treasuryBalance}</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {(['EGP', 'EUR', 'USD'] as const).map((curr) => (
+                  <div
+                    key={curr}
+                    className="bg-[#F4FAFC] border border-sky-100 rounded-2xl p-4 flex items-center justify-between"
+                  >
+                    <div>
+                      <div className="text-xs text-slate-500 font-semibold">{curr}</div>
+                      <div className="text-lg font-bold text-[#06283D] tabular-nums mt-0.5">
+                        {formatMoney(analytics.perCurrencyTotals[curr], curr, lang)}
+                      </div>
+                    </div>
+                    <div className="text-xs text-slate-500 tabular-nums">
+                      {analytics.perCurrencyCounts[curr]} {t.ordersCount}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Top Items + Payment Methods */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
+                <h4 className="text-sm font-bold text-[#06283D]">Top Menu Items</h4>
+                {analytics.topItems.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-6 text-center">{t.noActiveOrder}</p>
+                ) : (
+                  <div className="space-y-3">
+                    {analytics.topItems.map((it) => {
+                      const maxQty = Math.max(...analytics.topItems.map((x) => x.qty), 1);
+                      const pct = Math.round((it.qty / maxQty) * 100);
+                      return (
+                        <div key={it.name} className="space-y-1">
+                          <div className="flex justify-between text-xs">
+                            <span className="font-medium text-[#06283D]">{it.name}</span>
+                            <span className="tabular-nums text-slate-600">
+                              {it.qty} · {formatMoney(it.rev, reportTargetCurrency, lang)}
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-sky-50 overflow-hidden">
+                            <div
+                              className="h-full bg-[#0284C7] rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
+                <h4 className="text-sm font-bold text-[#06283D]">{t.paymentMethodLabel}</h4>
+                <div className="space-y-2.5 text-xs">
+                  {Object.entries(analytics.paymentBreakdown).map(([method, count]) => (
+                    <div
+                      key={method}
+                      className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100"
+                    >
+                      <span className="font-medium text-[#06283D]">{method.toUpperCase()}</span>
+                      <span className="font-bold tabular-nums text-[#0B4F6C]">{count}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Formatted Order Ledger Table for Reports & Printing */}
+            <div className="bg-white border border-sky-100 rounded-2xl overflow-x-auto">
+              <table className="w-full text-start text-xs">
+                <thead className="bg-[#F4FAFC] border-b border-sky-100 text-slate-600">
+                  <tr>
+                    <th className="py-3 px-4 text-start font-semibold">#</th>
+                    <th className="py-3 px-4 text-start font-semibold">{t.roomLabel}</th>
+                    <th className="py-3 px-4 text-start font-semibold">{t.paymentMethodLabel}</th>
+                    <th className="py-3 px-4 text-end font-semibold">Original</th>
+                    <th className="py-3 px-4 text-end font-semibold">EGP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sky-50">
+                  {reportOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-500">
+                        {t.noActiveOrder}
+                      </td>
+                    </tr>
+                  ) : (
+                    reportOrders.map((o) => (
+                      <tr key={o.id}>
+                        <td className="py-2.5 px-4 font-mono-tabular font-semibold text-[#06283D]">
+                          #{o.orderNumber}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          {t.roomLabel} {o.tableNumber} · {o.customerAlias}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600">
+                          {o.paymentMethod.toUpperCase()} ({o.paymentStatus})
+                        </td>
+                        <td className="py-2.5 px-4 text-end font-semibold tabular-nums">
+                          {formatMoney(o.totalAmount, o.currency, lang)}
+                        </td>
+                        <td className="py-2.5 px-4 text-end font-semibold tabular-nums text-[#0B4F6C]">
+                          {formatMoney(convertAmount(o.totalAmount, o.currency, 'EGP', settings), 'EGP', lang)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Expenses Summary Section inside Printable Report */}
+            {reportExpenses.length > 0 && (
+              <div className="bg-white border border-sky-100 rounded-2xl overflow-x-auto">
+                <div className="px-4 py-3 bg-[#F4FAFC] border-b border-sky-100 text-xs font-bold text-[#06283D]">
+                  {t.tabExpenses} ({reportExpenses.length})
+                </div>
+                <table className="w-full text-start text-xs">
+                  <thead className="bg-sky-50/50 border-b border-sky-100 text-slate-600">
+                    <tr>
+                      <th className="py-2.5 px-4 text-start font-semibold">{t.expenseDate}</th>
+                      <th className="py-2.5 px-4 text-start font-semibold">{t.expenseTitle}</th>
+                      <th className="py-2.5 px-4 text-end font-semibold">Original</th>
+                      <th className="py-2.5 px-4 text-end font-semibold">EGP</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sky-50">
+                    {reportExpenses.map((ex) => (
+                      <tr key={`rep_exp_${ex.id}`}>
+                        <td className="py-2 px-4 font-mono-tabular text-slate-500">{ex.date}</td>
+                        <td className="py-2 px-4 font-medium text-[#06283D]">{ex.title}</td>
+                        <td className="py-2 px-4 text-end tabular-nums text-rose-700">
+                          {formatMoney(ex.amount, ex.currency, lang)}
+                        </td>
+                        <td className="py-2 px-4 text-end tabular-nums font-semibold text-[#0B4F6C]">
+                          {formatMoney(convertAmount(ex.amount, ex.currency, 'EGP', settings), 'EGP', lang)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: UNIFIED SINGLE QR STUDIO & RECOLORED LOGO */}
+      {activeTab === 'qr' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-5">
+            <div>
+              <h3 className="text-base font-bold text-[#06283D]">{t.qrStudioTitle}</h3>
+              <p className="text-xs text-slate-500 mt-1">{t.qrStudioSub}</p>
+            </div>
+
+            {/* Print-ready Single Unified QR Card */}
+            <div
+              id="qr-card-print-area"
+              className="p-6 rounded-3xl border border-sky-200 bg-gradient-to-b from-[#06283D] to-[#0B4F6C] text-center text-white space-y-4"
+            >
+              <div className="bg-white rounded-2xl p-6 text-[#06283D] space-y-3">
+                <div className="flex justify-center">
+                  <CoastalLogo palette={settings.logoPalette} size={52} />
+                </div>
+                <div className="text-base font-bold">{settings.cafeName}</div>
+                <div className="text-xs text-slate-500">
+                  {t.singleQrLabel} · {t.noLoginBadge}
+                </div>
+                <div className="flex justify-center py-2">
+                  <QRCodeSVG value={qrUrl} size={185} fgColor="#06283D" />
+                </div>
+                <div ref={qrCanvasWrapperRef} className="hidden">
+                  <QRCodeCanvas value={qrUrl} size={300} fgColor="#06283D" />
+                </div>
+                <div className="text-[11px] font-mono-tabular text-[#0284C7] break-all">{qrUrl}</div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handleDownloadQrCard}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#06283D] cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>{t.downloadQrPng}</span>
+              </button>
+              <button
+                onClick={() => {
+                  document.body.dataset.printTarget = 'qr';
+                  window.print();
+                }}
+                className="min-h-[44px] px-4 rounded-xl border border-sky-200 text-[#0B4F6C] text-xs sm:text-sm font-medium flex items-center gap-2 hover:bg-sky-50 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>{t.printQrCard}</span>
+              </button>
+            </div>
+
+            {/* Attached Printed Customer Menu QR Reference */}
+            <div className="p-4 rounded-2xl bg-[#F4FAFC] border border-sky-100 flex items-center gap-4">
+              <img
+                src={ORIGINAL_QR_IMAGE_PATH}
+                alt="Original Customer Menu QR"
+                referrerPolicy="no-referrer"
+                className="w-20 h-20 rounded-xl object-cover border border-sky-200 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#06283D]">
+                  Attached Printed Customer Menu QR
+                </div>
+                <div className="text-[11px] font-mono-tabular text-[#0284C7] truncate mt-0.5">
+                  {ORIGINAL_QR_URL}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1">
+                  All {categories.length} sections and {items.length} items with original EGP/USD/EUR pricing synced into the coastal design.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Complete QR Menu Preview by Section & Currency */}
+          <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <h4 className="text-sm font-bold text-[#06283D]">
+                Live QR Menu Sections & Pricing ({currency})
+              </h4>
+              <span className="text-xs text-slate-500">{items.length} Items</span>
+            </div>
+            <div className="space-y-5 max-h-[540px] overflow-y-auto pe-1">
+              {categories.map((cat) => {
+                const catItems = items.filter((it) => it.categoryId === cat.id);
+                return (
+                  <div key={cat.id} className="space-y-2">
+                    <div className="text-xs font-bold text-[#0284C7] uppercase tracking-wider">
+                      {getCategoryName(cat, lang)}
+                    </div>
+                    <div className="divide-y divide-sky-50 border border-sky-100 rounded-xl">
+                      {catItems.map((it) => (
+                        <div
+                          key={it.id}
+                          className="p-3 flex items-center justify-between gap-3 text-xs sm:text-sm"
+                        >
+                          <div className="font-medium text-[#06283D]">{getItemName(it, lang)}</div>
+                          <div className="font-mono-tabular text-[#0B4F6C] shrink-0">
+                            {it.priceEgp} EGP · €{it.priceEur.toFixed(2)} · ${it.priceUsd.toFixed(2)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: SMART EXCLUSIVE DEALS & NOTIFICATIONS */}
+      {activeTab === 'deals' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!dealTitleEn.trim() || !dealCode.trim()) return;
+              await onSaveDeal({
+                id: `deal_${Date.now()}`,
+                titleAr: dealTitleAr.trim() || dealTitleEn.trim(),
+                titleEn: dealTitleEn.trim(),
+                titleFr: dealTitleEn.trim(),
+                titleDe: dealTitleEn.trim(),
+                titleRu: dealTitleEn.trim(),
+                messageAr: dealMsgAr.trim() || 'عرض ساحلي حصري متاح الآن!',
+                messageEn: dealMsgEn.trim() || 'Exclusive coastal offer available now!',
+                discountPercent: Number(dealDiscount),
+                promoCode: dealCode.trim().toUpperCase(),
+                active: true,
+              });
+              setDealTitleAr('');
+              setDealTitleEn('');
+              setDealMsgAr('');
+              setDealMsgEn('');
+            }}
+            className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-4"
+          >
+            <h3 className="text-base font-bold text-[#06283D]">{t.createDeal}</h3>
+            <input
+              type="text"
+              required
+              placeholder="Deal Title (AR)"
+              value={dealTitleAr}
+              onChange={(e) => setDealTitleAr(e.target.value)}
+              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Deal Title (EN)"
+              value={dealTitleEn}
+              onChange={(e) => setDealTitleEn(e.target.value)}
+              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                type="text"
+                required
+                maxLength={20}
+                placeholder="Promo Code"
+                value={dealCode}
+                onChange={(e) => setDealCode(e.target.value)}
+                className="min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs font-mono-tabular uppercase"
+              />
+              <input
+                type="number"
+                min={1}
+                max={90}
+                value={dealDiscount}
+                onChange={(e) => setDealDiscount(Number(e.target.value))}
+                className="min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs tabular-nums"
+              />
+            </div>
+            <input
+              type="text"
+              placeholder="Notification Message (AR)"
+              value={dealMsgAr}
+              onChange={(e) => setDealMsgAr(e.target.value)}
+              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+            />
+            <input
+              type="text"
+              placeholder="Notification Message (EN)"
+              value={dealMsgEn}
+              onChange={(e) => setDealMsgEn(e.target.value)}
+              className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+            />
+            <button
+              type="submit"
+              className="w-full min-h-[44px] rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
+            >
+              {t.broadcastDeal}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-3">
+            <h4 className="text-sm font-bold text-[#06283D]">Active & Scheduled Deals</h4>
+            {deals.map((d) => (
+              <div
+                key={d.id}
+                className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <div className="text-sm font-bold text-[#06283D]">{getDealTitle(d, lang)}</div>
+                  <div className="text-xs text-slate-600 mt-0.5">
+                    {d.promoCode} · -{d.discountPercent}%
+                  </div>
+                </div>
+                <button
+                  onClick={() => onSaveDeal({ ...d, active: !d.active })}
+                  className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    d.active
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {d.active ? 'Active' : 'Paused'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 7: CLOUD BACKUPS */}
+      {activeTab === 'backups' && (
+        <div className="space-y-5">
+          <div className="bg-white border border-sky-100 rounded-2xl p-6 flex flex-wrap items-center gap-3">
+            <input
+              type="text"
+              value={backupLabel}
+              onChange={(e) => setBackupLabel(e.target.value)}
+              placeholder="Backup Snapshot Label (e.g. Pre-Weekend Menu)"
+              className="flex-1 min-w-[220px] min-h-[44px] px-3.5 rounded-xl border border-sky-200 text-sm"
+            />
+            <button
+              disabled={busyBackup}
+              onClick={async () => {
+                setBusyBackup(true);
+                try {
+                  await onCreateBackup(
+                    backupLabel.trim() || `Cloud Snapshot ${new Date().toLocaleDateString()}`
+                  );
+                  setBackupLabel('');
+                } finally {
+                  setBusyBackup(false);
+                }
+              }}
+              className="min-h-[44px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-medium flex items-center gap-2 hover:bg-[#06283D] cursor-pointer"
+            >
+              <Cloud className="w-4 h-4" />
+              <span>{t.createBackup}</span>
+            </button>
+            <button
+              onClick={() => {
+                const payload = { settings, categories, items, inventory, deals, exportedAt: new Date().toISOString() };
+                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `bluewave_backup_${Date.now()}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="min-h-[44px] px-4 rounded-xl border border-sky-200 text-[#0B4F6C] text-xs sm:text-sm font-medium flex items-center gap-2 hover:bg-sky-50 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{t.downloadJson}</span>
+            </button>
+          </div>
+
+          <div className="bg-white border border-sky-100 rounded-2xl divide-y divide-sky-100">
+            {backups.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                No cloud snapshots saved yet. Create your first snapshot above.
+              </div>
+            ) : (
+              backups.map((bak) => (
+                <div key={bak.id} className="p-4 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <Archive className="w-4 h-4 text-[#0284C7]" />
+                    <div>
+                      <div className="text-sm font-semibold text-[#06283D]">{bak.label}</div>
+                      <div className="text-xs text-slate-500">
+                        {bak.itemCount} items · {bak.orderCount} orders · {bak.createdBy}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => onRestoreBackup(bak)}
+                    className="min-h-[38px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] hover:bg-sky-100 cursor-pointer"
+                  >
+                    {t.restoreBackup}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 8: STORE SETTINGS & THERMAL PRINTER */}
+      {activeTab === 'settings' && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setSavingSettings(true);
+            try {
+              await onSaveSettings(settingsDraft);
+              setSettingsSavedMsg(true);
+              setTimeout(() => setSettingsSavedMsg(false), 3000);
+            } finally {
+              setSavingSettings(false);
+            }
+          }}
+          className="bg-white border border-sky-100 rounded-2xl p-6 space-y-6"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div>
+              <label className="text-xs font-semibold text-[#06283D] block mb-1.5">Café Name</label>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={settingsDraft.cafeName}
+                onChange={(e) => setSettingsDraft({ ...settingsDraft, cafeName: e.target.value })}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-[#06283D] block mb-1.5">Tagline</label>
+              <input
+                type="text"
+                maxLength={160}
+                value={settingsDraft.tagline}
+                onChange={(e) => setSettingsDraft({ ...settingsDraft, tagline: e.target.value })}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-sm"
+              />
+            </div>
+          </div>
+
+          {/* Logo Recoloring Palette */}
+          <div>
+            <label className="text-xs font-semibold text-[#06283D] block mb-2.5">
+              {t.logoPaletteLabel}
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {(Object.keys(LOGO_PALETTES) as LogoPalette[]).map((palKey) => {
+                const p = LOGO_PALETTES[palKey];
+                const active = settingsDraft.logoPalette === palKey;
+                return (
+                  <button
+                    key={palKey}
+                    type="button"
+                    onClick={() => setSettingsDraft({ ...settingsDraft, logoPalette: palKey })}
+                    className={`p-3 rounded-2xl border flex items-center gap-3 text-start transition-all cursor-pointer ${
+                      active ? 'border-[#0284C7] bg-sky-50' : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <CoastalLogo palette={palKey} size={36} />
+                    <span className="text-xs font-semibold text-[#06283D]">
+                      {lang === 'ar' ? p.nameAr : p.nameEn}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Exchange Rates & Taxes */}
+          <div>
+            <div className="text-xs font-semibold text-[#06283D] mb-2.5">{t.exchangeRatesLabel}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Default Currency</label>
+                <select
+                  value={settingsDraft.defaultCurrency}
+                  onChange={(e) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      defaultCurrency: e.target.value as Currency,
+                    })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-semibold"
+                >
+                  <option value="EGP">EGP</option>
+                  <option value="EUR">EUR</option>
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">{t.rateUsdToEgp}</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="1"
+                  value={settingsDraft.rateEgpPerUsd}
+                  onChange={(e) => {
+                    const nextUsd = Math.max(1, Number(e.target.value));
+                    const curEurToEgp = (settingsDraft.rateEgpPerUsd || 50) / (settingsDraft.rateEurPerUsd || 0.925926);
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      rateEgpPerUsd: nextUsd,
+                      rateEurPerUsd: Number((nextUsd / Math.max(1, curEurToEgp)).toFixed(6)),
+                    });
+                  }}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">{t.rateEurToEgp}</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="1"
+                  value={Number(
+                    ((settingsDraft.rateEgpPerUsd || 50) / (settingsDraft.rateEurPerUsd || 0.925926)).toFixed(2)
+                  )}
+                  onChange={(e) => {
+                    const nextEurToEgp = Math.max(1, Number(e.target.value));
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      rateEurPerUsd: Number(((settingsDraft.rateEgpPerUsd || 50) / nextEurToEgp).toFixed(6)),
+                    });
+                  }}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Tax %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={settingsDraft.taxPercent}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, taxPercent: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Service %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={settingsDraft.serviceFeePercent}
+                  onChange={(e) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      serviceFeePercent: Number(e.target.value),
+                    })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Thermal Settings */}
+          <div>
+            <div className="text-xs font-semibold text-[#06283D] mb-2.5">{t.thermalSettingsLabel}</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Paper Width</label>
+                <select
+                  value={settingsDraft.thermalWidth}
+                  onChange={(e) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      thermalWidth: e.target.value as '58mm' | '80mm',
+                    })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-semibold"
+                >
+                  <option value="58mm">58mm</option>
+                  <option value="80mm">80mm</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Receipt Footer</label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={settingsDraft.receiptFooter}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, receiptFooter: e.target.value })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="min-h-[44px] px-6 rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
+            >
+              {t.saveChanges}
+            </button>
+            {settingsSavedMsg && (
+              <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
+                <CheckCircle2 className="w-4 h-4" /> Saved
+              </span>
+            )}
+          </div>
+        </form>
+      )}
+
+      {/* TAB 9: SHIFT Z-REPORT AUTOMATION */}
+      {activeTab === 'shifts' && (() => {
+        const selectedShift =
+          shifts.find((s) => s.id === selectedShiftId) || openShift || shifts[0] || null;
+        const previewShift: ShiftReport | null = selectedShift
+          ? selectedShift.status === 'open' && openShift && selectedShift.id === openShift.id
+            ? {
+                ...openShift,
+                totalOrders: liveShiftMetrics.shiftOrders.length,
+                totalConvertedEgp: liveShiftMetrics.totalConvertedEgp,
+                totalsByCurrency: liveShiftMetrics.totalsByCurrency,
+                totalsByPayment: liveShiftMetrics.totalsByPayment,
+                expectedCashEgp: liveShiftMetrics.expectedCashEgp,
+                closingCashEgp: closingCashInput,
+                varianceEgp: Number((closingCashInput - liveShiftMetrics.expectedCashEgp).toFixed(2)),
+              }
+            : selectedShift
+          : null;
+        const liveVariance = openShift
+          ? Number((closingCashInput - liveShiftMetrics.expectedCashEgp).toFixed(2))
+          : 0;
+
+        return (
+          <div className="space-y-6">
+            <div className="no-print grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Open / Close Shift Control Card */}
+              <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-5">
+                <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+                  <h3 className="text-base font-bold text-[#06283D]">{t.tabShifts}</h3>
+                  {openShift ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                      OPEN · {openShift.shiftNumber}
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-600">
+                      NO ACTIVE SHIFT
+                    </span>
+                  )}
+                </div>
+
+                {!openShift ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (busyShift) return;
+                      setBusyShift(true);
+                      try {
+                        await onOpenShift(Math.max(0, Number(openingCashInput) || 0), openShiftNotes);
+                        setOpenShiftNotes('');
+                      } finally {
+                        setBusyShift(false);
+                      }
+                    }}
+                    className="space-y-4"
+                  >
+                    <div>
+                      <label className="text-xs font-semibold text-[#06283D] block mb-1.5">
+                        {t.openingCash}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        required
+                        value={openingCashInput}
+                        onChange={(e) => setOpeningCashInput(Number(e.target.value))}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-sky-200 text-sm font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-[#06283D] block mb-1.5">
+                        {t.orderNotes}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={openShiftNotes}
+                        onChange={(e) => setOpenShiftNotes(e.target.value)}
+                        placeholder="Morning / Evening Shift"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={busyShift}
+                      className="w-full min-h-[46px] rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
+                    >
+                      {t.openShift}
+                    </button>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (busyShift) return;
+                      setBusyShift(true);
+                      try {
+                        await onCloseShift(openShift, {
+                          closingCashEgp: Math.max(0, Number(closingCashInput) || 0),
+                          expectedCashEgp: liveShiftMetrics.expectedCashEgp,
+                          varianceEgp: liveVariance,
+                          totalOrders: liveShiftMetrics.shiftOrders.length,
+                          totalConvertedEgp: liveShiftMetrics.totalConvertedEgp,
+                          totalsByCurrency: liveShiftMetrics.totalsByCurrency,
+                          totalsByPayment: liveShiftMetrics.totalsByPayment,
+                          notes: closeShiftNotes.trim() || openShift.notes,
+                        });
+                        setCloseShiftNotes('');
+                      } finally {
+                        setBusyShift(false);
+                      }
+                    }}
+                    className="space-y-4"
+                  >
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                        <div className="text-slate-500">{t.openingCash}</div>
+                        <div className="text-sm font-bold text-[#06283D] tabular-nums mt-0.5">
+                          {formatMoney(openShift.openingCashEgp, 'EGP', lang)}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                        <div className="text-slate-500">{t.expectedCash}</div>
+                        <div className="text-sm font-bold text-[#0B4F6C] tabular-nums mt-0.5">
+                          {formatMoney(liveShiftMetrics.expectedCashEgp, 'EGP', lang)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-[#06283D] block mb-1.5">
+                        {t.closingCash}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.5"
+                        required
+                        value={closingCashInput}
+                        onChange={(e) => setClosingCashInput(Number(e.target.value))}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-sky-200 text-sm font-bold tabular-nums"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between p-3 rounded-xl bg-sky-50 border border-sky-100 text-xs">
+                      <span className="font-semibold text-[#06283D]">{t.cashVariance}</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          liveVariance === 0
+                            ? 'text-emerald-700'
+                            : liveVariance > 0
+                              ? 'text-[#0284C7]'
+                              : 'text-rose-700'
+                        }`}
+                      >
+                        {liveVariance > 0 ? '+' : ''}
+                        {formatMoney(liveVariance, 'EGP', lang)}
+                      </span>
+                    </div>
+
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={closeShiftNotes}
+                      onChange={(e) => setCloseShiftNotes(e.target.value)}
+                      placeholder={t.orderNotes}
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={busyShift}
+                      className="w-full min-h-[46px] rounded-xl bg-[#06283D] text-white text-sm font-semibold hover:bg-[#0B4F6C] cursor-pointer"
+                    >
+                      {t.closeShift}
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              {/* Shift History List */}
+              <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+                  <h4 className="text-sm font-bold text-[#06283D]">Z-Reports ({shifts.length})</h4>
+                  {previewShift && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        document.body.dataset.printTarget = 'shift';
+                        window.print();
+                      }}
+                      className="min-h-[38px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>{t.printZReport}</span>
+                    </button>
+                  )}
+                </div>
+
+                {shifts.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-8 text-center">
+                    No shifts recorded yet. Open your first cashier shift on the left.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-[340px] overflow-y-auto pe-1">
+                    {shifts.map((sh) => {
+                      const active = previewShift?.id === sh.id;
+                      return (
+                        <button
+                          key={sh.id}
+                          type="button"
+                          onClick={() => setSelectedShiftId(sh.id)}
+                          className={`w-full text-start p-3.5 rounded-xl border transition-colors flex flex-wrap items-center justify-between gap-3 cursor-pointer ${
+                            active
+                              ? 'border-[#0284C7] bg-sky-50'
+                              : 'border-sky-100 bg-[#F4FAFC] hover:bg-sky-50/70'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-[#06283D] font-mono-tabular">
+                              {sh.shiftNumber} · {sh.status.toUpperCase()}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {sh.openedBy}
+                              {sh.closedBy ? ` → ${sh.closedBy}` : ''}
+                            </div>
+                          </div>
+                          <div className="text-end text-xs">
+                            <div className="font-bold text-[#0B4F6C] tabular-nums">
+                              {formatMoney(
+                                sh.status === 'open' && openShift?.id === sh.id
+                                  ? liveShiftMetrics.totalConvertedEgp
+                                  : sh.totalConvertedEgp,
+                                'EGP',
+                                lang
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 tabular-nums">
+                              {sh.status === 'open' && openShift?.id === sh.id
+                                ? liveShiftMetrics.shiftOrders.length
+                                : sh.totalOrders}{' '}
+                              {t.ordersCount}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Formatted Printable Z-Report Preview */}
+            {previewShift && (
+              <div
+                id="formatted-shift-print-area"
+                className="bg-white border border-sky-100 rounded-2xl p-6 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-100 pb-4">
+                  <div className="flex items-center gap-3">
+                    <CoastalLogo palette={settings.logoPalette} size={42} />
+                    <div>
+                      <h3 className="text-base font-bold text-[#06283D]">
+                        {settings.cafeName} · {previewShift.shiftNumber}
+                      </h3>
+                      <div className="text-xs text-slate-500">
+                        Z-Report ({previewShift.status.toUpperCase()}) · Opened by {previewShift.openedBy}
+                        {previewShift.closedBy ? ` · Closed by ${previewShift.closedBy}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-xs text-slate-600 font-mono-tabular text-end">
+                    <div>
+                      {previewShift.closedAtIso
+                        ? new Date(previewShift.closedAtIso).toLocaleString()
+                        : new Date().toLocaleString()}
+                    </div>
+                    <div>
+                      {previewShift.totalOrders} {t.ordersCount}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                  <div className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                    <div className="text-slate-500">{t.openingCash}</div>
+                    <div className="text-base font-bold text-[#06283D] tabular-nums mt-1">
+                      {formatMoney(previewShift.openingCashEgp, 'EGP', lang)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                    <div className="text-slate-500">{t.expectedCash}</div>
+                    <div className="text-base font-bold text-[#0B4F6C] tabular-nums mt-1">
+                      {formatMoney(previewShift.expectedCashEgp, 'EGP', lang)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                    <div className="text-slate-500">{t.closingCash}</div>
+                    <div className="text-base font-bold text-[#06283D] tabular-nums mt-1">
+                      {formatMoney(previewShift.closingCashEgp, 'EGP', lang)}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                    <div className="text-slate-500">{t.cashVariance}</div>
+                    <div className="text-base font-bold text-[#0284C7] tabular-nums mt-1">
+                      {previewShift.varianceEgp > 0 ? '+' : ''}
+                      {formatMoney(previewShift.varianceEgp, 'EGP', lang)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-xl border border-sky-100 space-y-2">
+                    <div className="font-bold text-[#06283D]">Currency Totals</div>
+                    {(['EGP', 'EUR', 'USD'] as const).map((c) => (
+                      <div key={c} className="flex justify-between">
+                        <span className="text-slate-600">{c}</span>
+                        <span className="font-bold tabular-nums">
+                          {formatMoney(previewShift.totalsByCurrency?.[c] || 0, c, lang)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="p-4 rounded-xl border border-sky-100 space-y-2">
+                    <div className="font-bold text-[#06283D]">{t.paymentMethodLabel} (EGP Eq.)</div>
+                    {(['cash', 'card', 'apple_pay', 'instapay'] as const).map((pm) => (
+                      <div key={pm} className="flex justify-between">
+                        <span className="text-slate-600">{pm.toUpperCase()}</span>
+                        <span className="font-bold tabular-nums">
+                          {formatMoney(previewShift.totalsByPayment?.[pm] || 0, 'EGP', lang)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* TAB 10: STAFF ROLES (RBAC) & IMMUTABLE AUDIT TRAIL */}
+      {activeTab === 'staff_audit' && canManageCatalog && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Add / Update Staff Role */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!staffUidInput.trim() || !staffEmailInput.trim() || savingStaff) return;
+                setSavingStaff(true);
+                try {
+                  await onSaveStaffMember({
+                    uid: staffUidInput.trim(),
+                    email: staffEmailInput.trim().toLowerCase(),
+                    role: staffRoleInput,
+                  });
+                  setStaffUidInput('');
+                  setStaffEmailInput('');
+                } finally {
+                  setSavingStaff(false);
+                }
+              }}
+              className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-4"
+            >
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-[#0284C7]" />
+                <h3 className="text-base font-bold text-[#06283D]">{t.staffRolesTitle}</h3>
+              </div>
+              {userUid && (
+                <div className="p-3 rounded-xl bg-[#F4FAFC] border border-sky-100 text-[11px] text-slate-600 break-all">
+                  Current UID: <span className="font-mono-tabular font-bold text-[#06283D]">{userUid}</span>
+                </div>
+              )}
+              <input
+                type="text"
+                required
+                placeholder="Firebase User UID"
+                value={staffUidInput}
+                onChange={(e) => setStaffUidInput(e.target.value)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs font-mono-tabular"
+              />
+              <input
+                type="email"
+                required
+                placeholder="Staff Google Email"
+                value={staffEmailInput}
+                onChange={(e) => setStaffEmailInput(e.target.value)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs"
+              />
+              <select
+                value={staffRoleInput}
+                onChange={(e) => setStaffRoleInput(e.target.value as StaffRole)}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-xs font-semibold"
+              >
+                <option value="owner">{t.roleOwner}</option>
+                <option value="manager">{t.roleManager}</option>
+                <option value="cashier">{t.roleCashier}</option>
+                <option value="barista">{t.roleBarista}</option>
+              </select>
+              <button
+                type="submit"
+                disabled={savingStaff}
+                className="w-full min-h-[44px] rounded-xl bg-[#0B4F6C] text-white text-xs sm:text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </form>
+
+            {/* Staff Directory */}
+            <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-3">
+              <h4 className="text-sm font-bold text-[#06283D]">
+                {t.staffRolesTitle} ({staffMembers.length})
+              </h4>
+              {staffMembers.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">
+                  Owner account is active. Add managers, cashiers, or baristas by Firebase UID.
+                </p>
+              ) : (
+                <div className="divide-y divide-sky-100">
+                  {staffMembers.map((st) => (
+                    <div key={st.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-[#06283D]">{st.email}</div>
+                        <div className="text-[11px] font-mono-tabular text-slate-500">{st.id}</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-xs font-bold text-[#0B4F6C]">
+                          {roleLabels[st.role]}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteStaffMember(st.id)}
+                          className="min-h-[36px] min-w-[36px] rounded-lg border border-rose-200 text-rose-600 flex items-center justify-center hover:bg-rose-50 cursor-pointer"
+                          aria-label={t.deleteItem}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Immutable Audit Trail */}
+          <div className="bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-[#0284C7]" />
+                <h4 className="text-sm font-bold text-[#06283D]">
+                  {t.auditLogTitle} ({auditLogs.length})
+                </h4>
+              </div>
+              <input
+                type="search"
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                placeholder={t.searchPlaceholder}
+                className="min-h-[38px] px-3.5 rounded-xl border border-sky-200 text-xs w-full sm:w-64"
+              />
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-start text-xs">
+                <thead className="bg-[#F4FAFC] border-b border-sky-100 text-slate-600">
+                  <tr>
+                    <th className="py-3 px-3 text-start font-semibold">Time</th>
+                    <th className="py-3 px-3 text-start font-semibold">Staff</th>
+                    <th className="py-3 px-3 text-start font-semibold">Action</th>
+                    <th className="py-3 px-3 text-start font-semibold">Target</th>
+                    <th className="py-3 px-3 text-start font-semibold">Summary</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sky-50">
+                  {auditLogs
+                    .filter((lg) => {
+                      if (!auditSearch.trim()) return true;
+                      const q = auditSearch.toLowerCase();
+                      return (
+                        lg.actorEmail.toLowerCase().includes(q) ||
+                        lg.action.toLowerCase().includes(q) ||
+                        lg.summary.toLowerCase().includes(q) ||
+                        lg.targetId.toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 60)
+                    .map((lg) => (
+                      <tr key={lg.id} className="hover:bg-sky-50/40">
+                        <td className="py-2.5 px-3 font-mono-tabular text-slate-500 whitespace-nowrap">
+                          {new Date(getOrderTimestampMs(lg.createdAt)).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-[#06283D]">{lg.actorEmail}</div>
+                          <div className="text-[10px] text-[#0284C7] uppercase">{lg.actorRole}</div>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono-tabular font-semibold text-[#0B4F6C]">
+                          {lg.action}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono-tabular text-slate-600">
+                          {lg.targetType}/{lg.targetId}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700">{lg.summary}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MENU ITEM EDITOR MODAL (5-Language + Photo Upload) */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingItem(true);
+              try {
+                await onSaveMenuItem(editingItem);
+                setEditingItem(null);
+              } finally {
+                setSavingItem(false);
+              }
+            }}
+            className="w-full max-w-2xl bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <h3 className="text-base font-bold text-[#06283D]">{t.editMenuItem}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                {t.close}
+              </button>
+            </div>
+
+            {/* Live Image Preview + Upload */}
+            <div className="flex flex-col sm:flex-row items-center gap-4 bg-[#F4FAFC] p-4 rounded-2xl border border-sky-100">
+              <img
+                src={editingItem.imageUrl}
+                alt="Preview"
+                referrerPolicy="no-referrer"
+                className="w-28 h-24 rounded-xl object-cover bg-sky-100 shrink-0"
+              />
+              <div className="flex-1 w-full space-y-2">
+                <label className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-[#0284C7] text-white text-xs font-semibold cursor-pointer hover:bg-[#0369A1]">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{t.uploadPhoto}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const dataUrl = await compressImageFileToDataUrl(file);
+                      setEditingItem({ ...editingItem, imageUrl: dataUrl });
+                    }}
+                  />
+                </label>
+                <div className="flex items-center gap-2">
+                  <ImagePlus className="w-4 h-4 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    placeholder="Or paste image URL..."
+                    value={editingItem.imageUrl}
+                    onChange={(e) => setEditingItem({ ...editingItem, imageUrl: e.target.value })}
+                    className="w-full min-h-[36px] px-3 rounded-lg border border-sky-200 bg-white text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Category & Prices */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Category</label>
+                <select
+                  value={editingItem.categoryId}
+                  onChange={(e) => setEditingItem({ ...editingItem, categoryId: e.target.value })}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl border border-sky-200 text-xs"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {getCategoryName(c, lang)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Price USD ($)</label>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={editingItem.priceUsd}
+                  onChange={(e) =>
+                    setEditingItem({ ...editingItem, priceUsd: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Price EGP</label>
+                <input
+                  type="number"
+                  step="1"
+                  value={editingItem.priceEgp}
+                  onChange={(e) =>
+                    setEditingItem({ ...editingItem, priceEgp: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Price EUR (€)</label>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={editingItem.priceEur}
+                  onChange={(e) =>
+                    setEditingItem({ ...editingItem, priceEur: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                />
+              </div>
+            </div>
+
+            {/* 5-Language Names */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                required
+                placeholder="الاسم بالعربية"
+                value={editingItem.nameAr}
+                onChange={(e) => setEditingItem({ ...editingItem, nameAr: e.target.value })}
+                className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+              />
+              <input
+                type="text"
+                required
+                placeholder="English Name"
+                value={editingItem.nameEn}
+                onChange={(e) => setEditingItem({ ...editingItem, nameEn: e.target.value })}
+                className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Nom Français"
+                value={editingItem.nameFr}
+                onChange={(e) => setEditingItem({ ...editingItem, nameFr: e.target.value })}
+                className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Deutscher Name"
+                value={editingItem.nameDe}
+                onChange={(e) => setEditingItem({ ...editingItem, nameDe: e.target.value })}
+                className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Название (RU)"
+                value={editingItem.nameRu}
+                onChange={(e) => setEditingItem({ ...editingItem, nameRu: e.target.value })}
+                className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs sm:col-span-2"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <textarea
+                rows={2}
+                placeholder="الوصف بالعربية"
+                value={editingItem.descAr}
+                onChange={(e) => setEditingItem({ ...editingItem, descAr: e.target.value })}
+                className="p-2.5 rounded-xl border border-sky-200 text-xs"
+              />
+              <textarea
+                rows={2}
+                placeholder="English Description"
+                value={editingItem.descEn}
+                onChange={(e) => setEditingItem({ ...editingItem, descEn: e.target.value })}
+                className="p-2.5 rounded-xl border border-sky-200 text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-[#06283D] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingItem.available}
+                  onChange={(e) => setEditingItem({ ...editingItem, available: e.target.checked })}
+                />
+                <span>Available in QR Menu</span>
+              </label>
+              <button
+                type="submit"
+                disabled={savingItem}
+                className="min-h-[44px] px-6 rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* QUICK PRICE EDITOR MODAL */}
+      {quickPriceItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingItem(true);
+              try {
+                await onSaveMenuItem(quickPriceItem);
+                setQuickPriceItem(null);
+              } finally {
+                setSavingItem(false);
+              }
+            }}
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#06283D]">{t.editPrice}</h3>
+                <p className="text-xs text-slate-500">{getItemName(quickPriceItem, lang)}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickPriceItem(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-sky-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">EGP</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={quickPriceItem.priceEgp}
+                  onChange={(e) =>
+                    setQuickPriceItem({ ...quickPriceItem, priceEgp: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-sm font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">EUR (€)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={quickPriceItem.priceEur}
+                  onChange={(e) =>
+                    setQuickPriceItem({ ...quickPriceItem, priceEur: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-sm font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">USD ($)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={quickPriceItem.priceUsd}
+                  onChange={(e) =>
+                    setQuickPriceItem({ ...quickPriceItem, priceUsd: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-sm font-bold tabular-nums"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const usd = Number((quickPriceItem.priceEgp / (settings.rateEgpPerUsd || 50)).toFixed(2));
+                const eurToEgp = (settings.rateEgpPerUsd || 50) / (settings.rateEurPerUsd || 0.925926);
+                const eur = Number((quickPriceItem.priceEgp / Math.max(1, eurToEgp)).toFixed(2));
+                setQuickPriceItem({ ...quickPriceItem, priceUsd: usd, priceEur: eur });
+              }}
+              className="w-full min-h-[38px] rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] hover:bg-sky-100 cursor-pointer"
+            >
+              Sync EUR & USD from EGP ({settings.rateEgpPerUsd} EGP/USD)
+            </button>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setQuickPriceItem(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                disabled={savingItem}
+                className="min-h-[42px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* INVOICE & PAST ORDER EDITOR MODAL */}
+      {editingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (editingOrder.items.length === 0) return;
+              setSavingOrder(true);
+              try {
+                const nextCreatedIso = orderDateInput
+                  ? new Date(orderDateInput).toISOString()
+                  : typeof editingOrder.createdAt === 'string'
+                    ? editingOrder.createdAt
+                    : new Date(getOrderTimestampMs(editingOrder.createdAt)).toISOString();
+                const payloadOrder: CafeOrder = {
+                  ...editingOrder,
+                  createdAt: nextCreatedIso,
+                };
+                if (isNewPastOrder) {
+                  await onSavePastOrder(payloadOrder, true);
+                } else {
+                  await onSavePastOrder(payloadOrder, false);
+                }
+                setEditingOrder(null);
+                setIsNewPastOrder(false);
+              } finally {
+                setSavingOrder(false);
+              }
+            }}
+            className="w-full max-w-2xl bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-5 max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#06283D]">
+                  {isNewPastOrder ? t.addPastOrder : t.editInvoice} · #{editingOrder.orderNumber}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {t.roomLabel} {editingOrder.tableNumber} · {editingOrder.customerAlias}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingOrder(null);
+                  setIsNewPastOrder(false);
+                }}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-sky-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Date/Time, Room, Guest, Currency, Status, Payment */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">{t.orderDateTime}</label>
+                <input
+                  type="datetime-local"
+                  value={orderDateInput}
+                  onChange={(e) => setOrderDateInput(e.target.value)}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl border border-sky-200 font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">{t.roomLabel}</label>
+                <input
+                  type="text"
+                  required
+                  value={editingOrder.tableNumber}
+                  onChange={(e) =>
+                    setEditingOrder({ ...editingOrder, tableNumber: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Guest</label>
+                <input
+                  type="text"
+                  value={editingOrder.customerAlias}
+                  onChange={(e) =>
+                    setEditingOrder({ ...editingOrder, customerAlias: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Currency</label>
+                <select
+                  value={editingOrder.currency}
+                  onChange={(e) =>
+                    setEditingOrder(
+                      recalculateOrderDraft(editingOrder, e.target.value as Currency)
+                    )
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-semibold"
+                >
+                  <option value="EGP">EGP</option>
+                  <option value="EUR">EUR</option>
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Status</label>
+                <select
+                  value={editingOrder.status}
+                  onChange={(e) =>
+                    setEditingOrder({ ...editingOrder, status: e.target.value as OrderStatus })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-semibold"
+                >
+                  <option value="pending">{t.statusPending}</option>
+                  <option value="preparing">{t.statusPreparing}</option>
+                  <option value="ready">{t.statusReady}</option>
+                  <option value="served">{t.statusServed}</option>
+                  <option value="cancelled">{t.statusCancelled}</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">{t.paymentMethodLabel}</label>
+                <select
+                  value={editingOrder.paymentMethod}
+                  onChange={(e) =>
+                    setEditingOrder({
+                      ...editingOrder,
+                      paymentMethod: e.target.value as PaymentMethod,
+                    })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                >
+                  <option value="card">Card</option>
+                  <option value="apple_pay">Apple Pay</option>
+                  <option value="instapay">InstaPay</option>
+                  <option value="cash">Cash</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-500 block mb-1">Payment Status</label>
+                <select
+                  value={editingOrder.paymentStatus}
+                  onChange={(e) =>
+                    setEditingOrder({
+                      ...editingOrder,
+                      paymentStatus: e.target.value as PaymentStatus,
+                    })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                >
+                  <option value="paid">Paid</option>
+                  <option value="pending_cash">Pending Cash</option>
+                  <option value="refunded">Refunded</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Editable Invoice Line Items (Qty & Unit Price) */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-bold text-[#06283D]">Items & Unit Prices ({editingOrder.currency})</div>
+              {editingOrder.items.map((line, idx) => (
+                <div
+                  key={`${line.itemId}_${idx}`}
+                  className="grid grid-cols-12 gap-2 items-center bg-[#F4FAFC] border border-sky-100 rounded-xl p-2.5 text-xs"
+                >
+                  <input
+                    type="text"
+                    value={line.name}
+                    onChange={(e) => {
+                      const nextItems = editingOrder.items.map((x, i) =>
+                        i === idx ? { ...x, name: e.target.value } : x
+                      );
+                      setEditingOrder(recalculateOrderDraft({ ...editingOrder, items: nextItems }));
+                    }}
+                    className="col-span-5 min-h-[36px] px-2.5 rounded-lg border border-sky-200 bg-white font-medium"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={line.qty}
+                    onChange={(e) => {
+                      const nextQty = Math.max(1, Number(e.target.value) || 1);
+                      const nextItems = editingOrder.items.map((x, i) =>
+                        i === idx ? { ...x, qty: nextQty } : x
+                      );
+                      setEditingOrder(recalculateOrderDraft({ ...editingOrder, items: nextItems }));
+                    }}
+                    className="col-span-2 min-h-[36px] px-2 rounded-lg border border-sky-200 bg-white text-center tabular-nums font-semibold"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.1"
+                    value={line.unitPrice}
+                    onChange={(e) => {
+                      const nextPrice = Math.max(0, Number(e.target.value) || 0);
+                      const nextItems = editingOrder.items.map((x, i) =>
+                        i === idx ? { ...x, unitPrice: nextPrice } : x
+                      );
+                      setEditingOrder(recalculateOrderDraft({ ...editingOrder, items: nextItems }));
+                    }}
+                    className="col-span-3 min-h-[36px] px-2 rounded-lg border border-sky-200 bg-white text-end tabular-nums font-bold text-[#0B4F6C]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextItems = editingOrder.items.filter((_, i) => i !== idx);
+                      setEditingOrder(recalculateOrderDraft({ ...editingOrder, items: nextItems }));
+                    }}
+                    className="col-span-2 min-h-[36px] rounded-lg border border-rose-200 text-rose-600 flex items-center justify-center hover:bg-rose-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+
+              {/* Add Item from Catalog */}
+              <div className="flex gap-2 pt-1">
+                <select
+                  value={addLineItemId}
+                  onChange={(e) => setAddLineItemId(e.target.value)}
+                  className="flex-1 min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs bg-white"
+                >
+                  <option value="">+ {t.addMenuItem}...</option>
+                  {items.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {getItemName(m, lang)} ({m.priceEgp} EGP)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const found = items.find((m) => m.id === addLineItemId);
+                    if (!found) return;
+                    const price =
+                      editingOrder.currency === 'USD'
+                        ? found.priceUsd
+                        : editingOrder.currency === 'EUR'
+                          ? found.priceEur
+                          : found.priceEgp;
+                    const nextItems: OrderItem[] = [
+                      ...editingOrder.items,
+                      { itemId: found.id, name: getItemName(found, lang), qty: 1, unitPrice: price },
+                    ];
+                    setEditingOrder(recalculateOrderDraft({ ...editingOrder, items: nextItems }));
+                    setAddLineItemId('');
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] hover:bg-sky-100 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Notes + Calculated Summary */}
+            <textarea
+              rows={2}
+              value={editingOrder.notes}
+              onChange={(e) => setEditingOrder({ ...editingOrder, notes: e.target.value })}
+              placeholder={t.orderNotes}
+              className="w-full p-3 rounded-xl border border-sky-200 text-xs"
+            />
+
+            <div className="bg-[#F4FAFC] border border-sky-100 rounded-2xl p-4 space-y-1.5 text-xs">
+              <div className="flex justify-between text-slate-600">
+                <span>{t.subtotal}</span>
+                <span className="tabular-nums font-semibold">
+                  {formatMoney(editingOrder.subtotal, editingOrder.currency, lang)}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>{t.tax} ({settings.taxPercent}%)</span>
+                <span className="tabular-nums">
+                  {formatMoney(editingOrder.taxAmount, editingOrder.currency, lang)}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>{t.serviceFee} ({settings.serviceFeePercent}%)</span>
+                <span className="tabular-nums">
+                  {formatMoney(editingOrder.serviceAmount, editingOrder.currency, lang)}
+                </span>
+              </div>
+              <div className="flex justify-between pt-1.5 border-t border-sky-200 text-sm font-bold text-[#06283D]">
+                <span>{t.total}</span>
+                <span className="tabular-nums">
+                  {formatMoney(editingOrder.totalAmount, editingOrder.currency, lang)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingOrder(null);
+                  setIsNewPastOrder(false);
+                }}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                disabled={savingOrder || editingOrder.items.length === 0}
+                className="min-h-[42px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] disabled:opacity-60 cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* EXPENSE EDITOR MODAL (ADD / EDIT CURRENT & PAST EXPENSES) */}
+      {editingExpense && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!editingExpense.title.trim()) return;
+              setSavingExpense(true);
+              try {
+                await onSaveExpense(editingExpense, isNewExpense);
+                setEditingExpense(null);
+              } finally {
+                setSavingExpense(false);
+              }
+            }}
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <h3 className="text-base font-bold text-[#06283D]">
+                {isNewExpense ? t.addExpense : t.editExpense}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingExpense(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-sky-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  {t.expenseTitle}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={editingExpense.title}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, title: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    {t.expenseCategory}
+                  </label>
+                  <select
+                    value={editingExpense.category}
+                    onChange={(e) =>
+                      setEditingExpense({
+                        ...editingExpense,
+                        category: e.target.value as ExpenseItem['category'],
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-semibold"
+                  >
+                    <option value="ingredients">{t.catIngredients}</option>
+                    <option value="utilities">{t.catUtilities}</option>
+                    <option value="salaries">{t.catSalaries}</option>
+                    <option value="rent">{t.catRent}</option>
+                    <option value="maintenance">{t.catMaintenance}</option>
+                    <option value="other">{t.catOther}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    {t.expenseDate}
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editingExpense.date}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, date: e.target.value })}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-mono-tabular"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    {t.expenseAmount}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    required
+                    value={editingExpense.amount}
+                    onChange={(e) =>
+                      setEditingExpense({ ...editingExpense, amount: Number(e.target.value) })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Currency
+                  </label>
+                  <select
+                    value={editingExpense.currency}
+                    onChange={(e) =>
+                      setEditingExpense({ ...editingExpense, currency: e.target.value as Currency })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-semibold"
+                  >
+                    <option value="EGP">EGP</option>
+                    <option value="EUR">EUR</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  {t.expenseNotes}
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={editingExpense.notes}
+                  onChange={(e) => setEditingExpense({ ...editingExpense, notes: e.target.value })}
+                  className="w-full p-3 rounded-xl border border-sky-200"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingExpense(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                disabled={savingExpense}
+                className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* INVENTORY ITEM EDITOR MODAL */}
+      {editingInv && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingInv(true);
+              try {
+                await onSaveInventoryItem(editingInv);
+                setEditingInv(null);
+              } finally {
+                setSavingInv(false);
+              }
+            }}
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-sky-100 pb-3">
+              <h3 className="text-base font-bold text-[#06283D]">{t.editInventoryItem}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingInv(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-sky-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">SKU</label>
+                <input
+                  type="text"
+                  required
+                  value={editingInv.sku}
+                  onChange={(e) => setEditingInv({ ...editingInv, sku: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Unit</label>
+                <input
+                  type="text"
+                  required
+                  value={editingInv.unit}
+                  onChange={(e) => setEditingInv({ ...editingInv, unit: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Name (EN)</label>
+                <input
+                  type="text"
+                  required
+                  value={editingInv.nameEn}
+                  onChange={(e) => setEditingInv({ ...editingInv, nameEn: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">الاسم (AR)</label>
+                <input
+                  type="text"
+                  required
+                  value={editingInv.nameAr}
+                  onChange={(e) => setEditingInv({ ...editingInv, nameAr: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Qty</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editingInv.quantity}
+                  onChange={(e) => setEditingInv({ ...editingInv, quantity: Number(e.target.value) })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Min Threshold</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editingInv.minThreshold}
+                  onChange={(e) =>
+                    setEditingInv({ ...editingInv, minThreshold: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Cost USD ($)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.05"
+                  value={editingInv.costPerUnitUsd}
+                  onChange={(e) =>
+                    setEditingInv({ ...editingInv, costPerUnitUsd: Number(e.target.value) })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200 tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">Supplier</label>
+                <input
+                  type="text"
+                  value={editingInv.supplier}
+                  onChange={(e) => setEditingInv({ ...editingInv, supplier: e.target.value })}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-sky-200"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingInv(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                {t.close}
+              </button>
+              <button
+                type="submit"
+                disabled={savingInv}
+                className="min-h-[40px] px-5 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
