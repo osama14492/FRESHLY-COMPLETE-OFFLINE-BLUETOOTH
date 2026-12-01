@@ -3,6 +3,7 @@ import { Check, CheckCircle2, Copy, Download, Headphones, LifeBuoy, Send, Smartp
 import { Language, SupportTicket } from '../types/cafe';
 import { TRANSLATIONS } from '../i18n/translations';
 import { PWAInstallButton } from './PWAInstallButton';
+import { getPublicAppOrigin } from '../utils/capacitorBridge';
 
 interface SupportAndMobileViewProps {
   lang: Language;
@@ -39,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -50,11 +51,12 @@ jobs:
           key: freshly-debug-keystore-v1
       - name: Build Web Bundle
         run: |
-          npm ci || npm install
+          npm install --legacy-peer-deps
           npm run build
+          rm -rf dist/assets/aistudio
       - name: Setup Capacitor & Icons
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
+          npm install --no-save --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/assets@^4.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -63,7 +65,8 @@ jobs:
           cp public/pwa-maskable-512x512.png assets/icon-foreground.png
           cp public/pwa-512x512.png assets/splash.png
           cp public/pwa-512x512.png assets/splash-dark.png
-          npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D' || true
+          node -e "import('sharp').catch(()=>import('./node_modules/@capacitor/assets/node_modules/sharp/lib/index.js')).then(({default:s})=>s({create:{width:1024,height:1024,channels:4,background:'#042433'}}).png().toFile('assets/icon-background.png'))"
+          npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D'
           npx cap sync android
       - name: Increment Version
         env:
@@ -293,13 +296,13 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
                 dir="ltr"
                 className="flex-1 text-left px-2.5 py-2 rounded-lg bg-[#06283D] text-sky-100 font-mono-tabular text-[11px] truncate"
               >
-                {typeof window !== 'undefined' ? window.location.origin : ''}
+                {getPublicAppOrigin()}
               </code>
               <button
                 type="button"
                 onClick={() => {
                   if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                    navigator.clipboard.writeText(window.location.origin);
+                    navigator.clipboard.writeText(getPublicAppOrigin());
                     setCopiedUrl(true);
                     setTimeout(() => setCopiedUrl(false), 2000);
                   }

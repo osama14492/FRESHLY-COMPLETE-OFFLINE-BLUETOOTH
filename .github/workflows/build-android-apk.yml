@@ -44,9 +44,9 @@ jobs:
           npm run build
           rm -rf dist/assets/aistudio
 
-      - name: Initialize Capacitor Android project & Native Brand Icons
+      - name: Initialize Capacitor Android project, Plugins, Deep Link & Native Icons
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/assets@^4.0.0
+          npm install --no-save --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/assets@^4.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -58,6 +58,27 @@ jobs:
           node -e "import('sharp').catch(()=>import('./node_modules/@capacitor/assets/node_modules/sharp/lib/index.js')).then(({default:s})=>s({create:{width:1024,height:1024,channels:4,background:'#042433'}}).png().toFile('assets/icon-background.png'))"
           npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D'
           npx cap sync android
+          node --input-type=commonjs -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            if (!xml.includes("android:scheme=\"freshly\"")) {
+              const intent = "\n            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"freshly\" android:host=\"auth\" />\n            </intent-filter>";
+              xml = xml.replace("</activity>", intent + "\n        </activity>");
+              fs.writeFileSync(manifestPath, xml, "utf8");
+            }
+            const baseStylesPath = "android/app/src/main/res/values/styles.xml";
+            if (fs.existsSync(baseStylesPath)) {
+              const baseStyles = fs.readFileSync(baseStylesPath, "utf8");
+              const patched = baseStyles.replace(
+                /<\/style>/g,
+                "        <item name=\"android:windowOptOutEdgeToEdgeEnforcement\">true</item>\n        <item name=\"android:statusBarColor\">#05384C</item>\n        <item name=\"android:navigationBarColor\">#05384C</item>\n    </style>"
+              );
+              const v35Dir = "android/app/src/main/res/values-v35";
+              fs.mkdirSync(v35Dir, { recursive: true });
+              fs.writeFileSync(v35Dir + "/styles.xml", patched, "utf8");
+            }
+          '
 
       - name: Set auto-incrementing versionCode and versionName for seamless updates
         env:

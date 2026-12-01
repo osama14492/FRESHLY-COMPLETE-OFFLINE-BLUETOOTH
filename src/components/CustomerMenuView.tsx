@@ -40,8 +40,9 @@ import {
 import { TRANSLATIONS } from '../i18n/translations';
 import { formatMoney, getAllCurrencyEquivalents, getItemPriceInCurrency } from '../utils/currency';
 import { getCategoryName, getDealTitle, getItemDesc, getItemName } from './LocalizedHelper';
-import { CoastalLogo, LOGO_PALETTES } from './CoastalLogo';
+import { CoastalLogo } from './CoastalLogo';
 import { getAppTheme } from '../constants/themes';
+import { getPublicAppOrigin } from '../utils/capacitorBridge';
 
 interface CustomerMenuViewProps {
   lang: Language;
@@ -112,7 +113,6 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   onCartCountChange,
 }) => {
   const t = TRANSLATIONS[lang];
-  const palette = LOGO_PALETTES[settings.logoPalette] || LOGO_PALETTES.aegean;
   const theme = useMemo(() => getAppTheme(settings.appTheme), [settings.appTheme]);
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -134,7 +134,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   const [roomErr, setRoomErr] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
-  const menuQrUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '/';
+  const menuQrUrl = `${getPublicAppOrigin()}/`;
 
   // Tracker lookup state
   const [lookupInput, setLookupInput] = useState('');

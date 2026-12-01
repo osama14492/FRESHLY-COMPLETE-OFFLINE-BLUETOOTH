@@ -28,10 +28,19 @@ import {
   db,
   handleFirestoreError,
   OperationType,
+  signInWithGoogleCredential,
   signInWithGoogleSafe,
   signOutAdmin,
   testConnection,
 } from './lib/firebase';
+import {
+  closeSystemBrowser,
+  isCapacitorNative,
+  openSystemBrowser,
+  registerNativeBackButton,
+  registerNativeDeepLink,
+  syncNativeStatusBar,
+} from './utils/capacitorBridge';
 import {
   AuditLog,
   CafeOrder,
@@ -90,6 +99,9 @@ import { getItemName } from './components/LocalizedHelper';
 
 type AppRoute = 'menu' | 'tracker' | 'admin' | 'support';
 
+const APK_AUTH_BRIDGE_URL =
+  'https://ais-pre-j5zq7w5wz27pohzctxhsfr-549757089254.europe-west2.run.app/?apkAuth=1';
+
 function safeGetStorage(key: string): string | null {
   try {
     return typeof window !== 'undefined' && window.localStorage ? window.localStorage.getItem(key) : null;
@@ -118,8 +130,13 @@ function safeNotificationsGranted(): boolean {
 
 export default function App() {
   const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+  const isApkAuthBridge = params.get('apkAuth') === '1';
   const initialTable = params.get('room') || params.get('table') || '';
   const initialTrackId = params.get('track') || safeGetStorage('bluewave_last_order_id');
+  const [isNativeApp] = useState<boolean>(() => isCapacitorNative());
+  const [bridgeDeepLink, setBridgeDeepLink] = useState<string | null>(null);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+  const [bridgeErr, setBridgeErr] = useState<string | null>(null);
 
   const [lang, setLang] = useState<Language>(() => {
     const saved = safeGetStorage('bluewave_lang');
@@ -225,35 +242,20 @@ export default function App() {
       // Ignore if history push is restricted
     }
 
-    const handlePopState = () => {
+    const handleBackAction = (): boolean => {
       if (window.scrollY > 80) {
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        try {
-          window.history.pushState({ freshlyGuard: true }, '');
-        } catch {
-          // Ignore
-        }
-        return;
+        return true;
       }
 
       const snap = latestNavStateRef.current;
       if (snap.hasReceipt) {
         setReceiptOrder(null);
-        try {
-          window.history.pushState({ freshlyGuard: true }, '');
-        } catch {
-          // Ignore
-        }
-        return;
+        return true;
       }
       if (snap.hasMenuModal) {
         setCloseModalSignal((n) => n + 1);
-        try {
-          window.history.pushState({ freshlyGuard: true }, '');
-        } catch {
-          // Ignore
-        }
-        return;
+        return true;
       }
 
       if (routeHistoryRef.current.length > 1) {
@@ -261,20 +263,24 @@ export default function App() {
         const prevRoute = routeHistoryRef.current[routeHistoryRef.current.length - 1] || 'menu';
         setRoute(prevRoute);
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        try {
-          window.history.pushState({ freshlyGuard: true, route: prevRoute }, '');
-        } catch {
-          // Ignore
-        }
-        return;
+        return true;
       }
 
       if (snap.route !== 'menu') {
         routeHistoryRef.current = ['menu'];
         setRoute('menu');
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
+
+      return false;
+    };
+
+    const handlePopState = () => {
+      const handled = handleBackAction();
+      if (handled) {
         try {
-          window.history.pushState({ freshlyGuard: true, route: 'menu' }, '');
+          window.history.pushState({ freshlyGuard: true }, '');
         } catch {
           // Ignore
         }
@@ -282,8 +288,42 @@ export default function App() {
     };
 
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    const unsubNativeBack = registerNativeBackButton(handleBackAction);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      unsubNativeBack();
+    };
   }, []);
+
+  // Native Deep Link Google Auth Return Handler (freshly://auth#idToken=...&accessToken=...)
+  useEffect(() => {
+    if (!isNativeApp) return undefined;
+    return registerNativeDeepLink(async (rawUrl) => {
+      if (!rawUrl || !rawUrl.startsWith('freshly://auth')) return;
+      try {
+        const [, queryOrHash = ''] = rawUrl.split(/[?#]/);
+        const qp = new URLSearchParams(queryOrHash.replace('#', '&'));
+        const idToken = qp.get('idToken');
+        const accessToken = qp.get('accessToken');
+        await closeSystemBrowser();
+        const res = await signInWithGoogleCredential(idToken, accessToken);
+        if (res.ok) {
+          setAuthErrorMsg(null);
+          navigateTo('admin');
+        } else {
+          const msg =
+            lang === 'ar'
+              ? 'تعذر إتمام تسجيل الدخول عبر Google. يمكنك المحاولة مرة أخرى.'
+              : 'Google Sign-In did not complete. Please try again.';
+          setAuthErrorMsg(msg);
+          showToast(msg);
+        }
+      } catch {
+        // Ignore malformed deep links
+      }
+    });
+  }, [isNativeApp, lang]);
 
   const t = TRANSLATIONS[lang];
 
@@ -2197,25 +2237,103 @@ export default function App() {
 
   const activeTheme = getAppTheme(settings.appTheme);
 
+  useEffect(() => {
+    if (isNativeApp) {
+      syncNativeStatusBar(activeTheme.primaryHex);
+    }
+  }, [isNativeApp, activeTheme.primaryHex]);
+
+  if (isApkAuthBridge) {
+    const startBridgeSignIn = async () => {
+      if (bridgeBusy) return;
+      setBridgeBusy(true);
+      setBridgeErr(null);
+      try {
+        const res = await signInWithGoogleSafe();
+        if (res.ok && (res.idToken || res.accessToken)) {
+          const qp = new URLSearchParams();
+          if (res.idToken) qp.set('idToken', res.idToken);
+          if (res.accessToken) qp.set('accessToken', res.accessToken);
+          const target = `freshly://auth?${qp.toString()}`;
+          setBridgeDeepLink(target);
+          window.location.href = target;
+        } else if (!res.ok && res.errorCode !== 'auth/popup-closed-by-user') {
+          setBridgeErr(
+            lang === 'ar'
+              ? 'تعذر إتمام تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.'
+              : 'Could not complete Google Sign-In. Please try again.'
+          );
+        }
+      } finally {
+        setBridgeBusy(false);
+      }
+    };
+
+    return (
+      <div className={`min-h-screen ${activeTheme.appBgClass} flex items-center justify-center p-5`}>
+        <div className="w-full max-w-md bg-white border border-sky-200 rounded-3xl p-6 sm:p-8 shadow-xl text-center space-y-5">
+          <div className="flex justify-center">
+            <CoastalLogo palette={settings.logoPalette} logoUrl={settings.logoUrl} size={64} />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-[#06283D]">FRESHLY · Premier Beveridge Co</h1>
+            <p className="mt-1.5 text-sm text-slate-600">
+              {lang === 'ar'
+                ? 'تأكيد حساب Google للعودة إلى تطبيق الهاتف بصلاحيات الإدارة الكاملة.'
+                : 'Verify your Google account to return directly to the FRESHLY Android app.'}
+            </p>
+          </div>
+          {bridgeErr && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              {bridgeErr}
+            </div>
+          )}
+          {bridgeDeepLink ? (
+            <a
+              href={bridgeDeepLink}
+              className="w-full min-h-[48px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-bold flex items-center justify-center gap-2 hover:bg-emerald-700 transition-colors"
+            >
+              <span>
+                {lang === 'ar' ? 'العودة إلى تطبيق FRESHLY الآن' : 'Return to FRESHLY App Now'}
+              </span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled={bridgeBusy}
+              onClick={startBridgeSignIn}
+              className={`w-full min-h-[48px] px-5 rounded-xl ${activeTheme.primaryBtnGradientClass} text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60`}
+            >
+              <span>{t.signInGoogle}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`min-h-screen ${activeTheme.appBgClass} flex flex-col overflow-x-clip`}>
-      {/* Three-Zone Top Bar */}
-      <header className={`sticky top-0 z-40 ${activeTheme.headerBgClass} text-white border-b-2 ${activeTheme.headerBorderClass} shadow-md`}>
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Zone 1: Brand Crest & Wordmark */}
+      {/* Three-Zone Top Bar with Safe-Area Status Bar Protection */}
+      <header
+        className={`sticky top-0 z-40 ${activeTheme.headerBgClass} text-white border-b-2 ${activeTheme.headerBorderClass} shadow-md`}
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+      >
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-[54px] sm:min-h-[64px] py-1.5 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Zone 1: Brand Crest & Wordmark (Always Visible, Never Clipped) */}
           <button
             onClick={() => navigateTo('menu')}
-            className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial cursor-pointer text-start"
+            className="flex items-center gap-2 min-w-0 shrink-0 cursor-pointer text-start"
           >
             <CoastalLogo
               variant="goldCrest"
               palette={settings.logoPalette}
               logoUrl={settings.logoUrl}
-              size={34}
+              size={32}
             />
-            <div className="min-w-0 leading-tight">
+            <div className="leading-tight">
               <div
-                className="font-pacifico text-lg sm:text-xl font-normal tracking-wide truncate"
+                className="font-pacifico text-base sm:text-xl font-normal tracking-wide whitespace-nowrap"
                 style={{
                   background: `linear-gradient(180deg, #FFF7D1 0%, ${activeTheme.accentLightHex} 60%, ${activeTheme.accentHex} 100%)`,
                   WebkitBackgroundClip: 'text',
@@ -2224,7 +2342,7 @@ export default function App() {
               >
                 FRESHLY
               </div>
-              <div className={`text-[9px] sm:text-[10px] font-bold tracking-[0.14em] ${activeTheme.accentTextClass} opacity-90 uppercase truncate`}>
+              <div className={`text-[8.5px] sm:text-[10px] font-bold tracking-[0.06em] sm:tracking-[0.14em] ${activeTheme.accentTextClass} opacity-90 uppercase whitespace-nowrap`}>
                 Premier Beveridge Co
               </div>
             </div>
@@ -2264,16 +2382,16 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: 5-Language Switcher, Currency (off-menu), PWA Install & Staff Lock */}
+          {/* Zone 3: 5-Language Switcher, Currency (tracker/support only), PWA Install & Staff Lock */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {route !== 'menu' && (
+            {(route === 'tracker' || route === 'support') && (
               <select
                 aria-label="Currency"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value as Currency)}
                 className={`min-h-[34px] sm:min-h-[36px] px-1.5 sm:px-2.5 rounded-xl border ${activeTheme.headerBorderClass} ${activeTheme.pillIdleBgClass} text-[11px] sm:text-xs font-bold ${activeTheme.accentTextClass} cursor-pointer`}
               >
-                <option value="EGP">EGP ج.م</option>
+                <option value="EGP">EGP</option>
                 <option value="EUR">EUR €</option>
                 <option value="USD">USD $</option>
               </select>
@@ -2308,19 +2426,21 @@ export default function App() {
                 aria-label="Language"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as Language)}
-                className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer max-w-[68px]"
+                className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer max-w-[56px]"
               >
-                {(Object.keys(LANGUAGE_META) as Language[]).map((code) => (
-                  <option key={code} value={code} style={{ backgroundColor: activeTheme.primaryHex, color: '#FFFFFF' }}>
-                    {LANGUAGE_META[code].native}
+                {headerLanguages.map((item) => (
+                  <option key={item.code} value={item.code} style={{ backgroundColor: activeTheme.primaryHex, color: '#FFFFFF' }}>
+                    {item.shortLabel}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div>
-              <PWAInstallButton lang={lang} />
-            </div>
+            {!isNativeApp && (
+              <div>
+                <PWAInstallButton lang={lang} />
+              </div>
+            )}
 
             <button
               onClick={() => navigateTo(route === 'admin' ? 'menu' : 'admin')}
@@ -2408,6 +2528,10 @@ export default function App() {
               onSignIn={async () => {
                 setAuthErrorMsg(null);
                 const res = await signInWithGoogleSafe();
+                if (res.needsExternalAuth) {
+                  await openSystemBrowser(APK_AUTH_BRIDGE_URL);
+                  return;
+                }
                 if (!res.ok) {
                   let msg: string;
                   if (res.errorCode === 'auth/network-request-failed') {
@@ -2496,11 +2620,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Luxury Bottom Dock */}
+      {/* Luxury Bottom Dock with Safe-Area Bottom Inset */}
       {route !== 'admin' && (
         <nav
           aria-label="Customer Navigation"
           className={`no-print fixed bottom-0 left-0 right-0 z-40 ${activeTheme.dockBgClass} ${activeTheme.dockTextClass} border-t-2 ${activeTheme.dockBorderClass} shadow-[0_-6px_24px_rgba(0,0,0,0.28)]`}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         >
           <div className="max-w-4xl mx-auto px-1.5 sm:px-4 h-16 grid grid-cols-[1fr_1fr_1fr_1fr_auto] items-center gap-0.5 sm:gap-2">
             <button

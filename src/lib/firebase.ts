@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -9,6 +15,7 @@ import {
   persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { isCapacitorNative } from '../utils/capacitorBridge';
 
 const app = initializeApp(firebaseConfig);
 
@@ -123,14 +130,25 @@ export async function signInWithGoogle() {
 
 export async function signInWithGoogleSafe(): Promise<{
   ok: boolean;
+  needsExternalAuth?: boolean;
+  idToken?: string | null;
+  accessToken?: string | null;
   errorCode?: string;
   errorMessage?: string;
 }> {
+  if (isCapacitorNative()) {
+    return { ok: false, needsExternalAuth: true };
+  }
   googleProvider.setCustomParameters({ prompt: 'select_account' });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await signInWithPopup(auth, googleProvider);
-      return { ok: true };
+      const result = await signInWithPopup(auth, googleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      return {
+        ok: true,
+        idToken: credential?.idToken || null,
+        accessToken: credential?.accessToken || null,
+      };
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -145,6 +163,25 @@ export async function signInWithGoogleSafe(): Promise<{
     }
   }
   return { ok: false, errorCode: 'auth/network-request-failed', errorMessage: 'Network request failed' };
+}
+
+export async function signInWithGoogleCredential(
+  idToken?: string | null,
+  accessToken?: string | null
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!idToken && !accessToken) {
+    return { ok: false, errorMessage: 'Missing Google authentication token.' };
+  }
+  try {
+    const credential = GoogleAuthProvider.credential(idToken || null, accessToken || null);
+    await signInWithCredential(auth, credential);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 export async function signOutAdmin() {

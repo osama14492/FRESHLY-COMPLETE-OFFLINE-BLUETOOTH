@@ -83,6 +83,7 @@ import {
   resolveEffectivePermissions,
 } from '../utils/permissions';
 import { APP_THEMES, getAppTheme, getThemeDisplayName } from '../constants/themes';
+import { getPublicAppOrigin, isCapacitorNative } from '../utils/capacitorBridge';
 
 type AdminTab =
   | 'pos'
@@ -725,6 +726,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 )}
               </div>
             )}
+            {isCapacitorNative() && (
+              <div className="mt-3 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-[#0B4F6C] leading-relaxed">
+                {lang === 'ar'
+                  ? 'سيتم فتح متصفح Chrome لحظة لتأكيد حسابك في Google ثم إعادتك تلقائياً إلى تطبيق FRESHLY.'
+                  : 'Chrome will open briefly to verify your Google account and return you automatically to FRESHLY.'}
+              </div>
+            )}
             {authError && (
               <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
                 {authError}
@@ -763,7 +771,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     );
   }
 
-  const qrUrl = `${window.location.origin}/`;
+  const qrUrl = `${getPublicAppOrigin()}/`;
 
   const handleDownloadQrCard = async () => {
     const canvas = qrCanvasWrapperRef.current?.querySelector('canvas');
