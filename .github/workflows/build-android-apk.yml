@@ -106,11 +106,24 @@ jobs:
           chmod +x gradlew
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > app/freshly-release.jks
-            ./gradlew assembleRelease --no-daemon \
-              -Pandroid.injected.signing.store.file="$(pwd)/app/freshly-release.jks" \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
-              -Pandroid.injected.signing.key.alias="${KEY_ALIAS:-freshly}" \
-              -Pandroid.injected.signing.key.password="$KEY_PASS"
+            # Inject signing config into build.gradle for release build
+            node --input-type=commonjs -e '
+              const fs = require("fs");
+              const bgPath = "app/build.gradle";
+              let content = fs.readFileSync(bgPath, "utf8");
+              if (!content.includes("freshly-release.jks")) {
+                content = content.replace(
+                  /buildTypes\s*\{/,
+                  "signingConfigs {\n        release {\n            storeFile file(\"freshly-release.jks\")\n            storePassword \"" + process.env.KEYSTORE_PASS + "\"\n            keyAlias \"" + (process.env.KEY_ALIAS || "freshly") + "\"\n            keyPassword \"" + process.env.KEY_PASS + "\"\n        }\n    }\n    buildTypes {"
+                );
+                content = content.replace(
+                  /release\s*\{/,
+                  "release {\n            signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(bgPath, content, "utf8");
+              }
+            '
+            ./gradlew assembleRelease --no-daemon
             cp app/build/outputs/apk/release/app-release.apk "../FRESHLY-v${RUN_NUM}-release.apk"
           else
             ./gradlew assembleDebug --no-daemon
