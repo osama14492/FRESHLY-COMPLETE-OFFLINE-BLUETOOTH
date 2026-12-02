@@ -6,12 +6,15 @@ import {
   BellRing,
   Briefcase,
   Calendar,
+  Check,
   CheckCircle2,
   Cloud,
   Coffee,
+  Copy,
   DollarSign,
   Download,
   Edit3,
+  ExternalLink,
   FileCheck,
   History,
   ImagePlus,
@@ -33,6 +36,7 @@ import {
   Settings,
   Shield,
   ShoppingCart,
+  Smartphone,
   Sparkles,
   Tag,
   Trash2,
@@ -41,6 +45,7 @@ import {
   Upload,
   UserPlus,
   Wallet,
+  Wifi,
   X,
 } from 'lucide-react';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
@@ -84,6 +89,200 @@ import {
 } from '../utils/permissions';
 import { APP_THEMES, getAppTheme, getThemeDisplayName } from '../constants/themes';
 import { getPublicAppOrigin, isCapacitorNative } from '../utils/capacitorBridge';
+import { preloadGoogleGsi } from '../lib/firebase';
+import { PWAInstallButton } from './PWAInstallButton';
+
+const GITHUB_APK_WORKFLOW_YAML = `name: Build Updatable Android APK (FRESHLY)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'App Version Name (e.g. 1.0)'
+        required: false
+        default: '1.0'
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Android Debug Keystore Fallback
+        uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: freshly-debug-keystore-v1
+          restore-keys: |
+            freshly-debug-keystore-
+
+      - name: Install dependencies and build web bundle
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+          rm -rf dist/assets/aistudio
+
+      - name: Initialize Capacitor Android project, Plugins, Deep Link & Native Icons
+        run: |
+          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0
+          npm install --save-dev --legacy-peer-deps @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/assets@^4.0.0
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          mkdir -p assets
+          cp public/pwa-512x512.png assets/icon-only.png
+          cp public/pwa-maskable-512x512.png assets/icon-foreground.png
+          cp public/pwa-512x512.png assets/splash.png
+          cp public/pwa-512x512.png assets/splash-dark.png
+          node -e "import('sharp').catch(()=>import('./node_modules/@capacitor/assets/node_modules/sharp/lib/index.js')).then(({default:s})=>s({create:{width:1024,height:1024,channels:4,background:'#042433'}}).png().toFile('assets/icon-background.png'))"
+          npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D'
+          npx cap sync android
+          node --input-type=commonjs -e '
+            const fs = require("fs");
+            const pluginsJsonPath = "android/app/src/main/assets/capacitor.plugins.json";
+            if (!fs.existsSync(pluginsJsonPath)) {
+              throw new Error("Missing capacitor.plugins.json after cap sync android");
+            }
+            const pluginsJson = fs.readFileSync(pluginsJsonPath, "utf8");
+            for (const reqPlugin of ["@capacitor/app", "@capacitor/browser", "@capacitor/status-bar"]) {
+              if (!pluginsJson.includes(reqPlugin)) {
+                throw new Error("Capacitor plugin missing from Android sync: " + reqPlugin + " -> " + pluginsJson);
+              }
+            }
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            if (xml.includes("android:launchMode=\\"")) {
+              xml = xml.replace(/android:launchMode="[^"]*"/, "android:launchMode=\\"singleTask\\"");
+            } else {
+              xml = xml.replace("<activity", "<activity\\n            android:launchMode=\\"singleTask\\"");
+            }
+            if (!xml.includes("android:scheme=\\"freshly\\"")) {
+              const intent = "\\n            <intent-filter>\\n                <action android:name=\\"android.intent.action.VIEW\\" />\\n                <category android:name=\\"android.intent.category.DEFAULT\\" />\\n                <category android:name=\\"android.intent.category.BROWSABLE\\" />\\n                <data android:scheme=\\"freshly\\" android:host=\\"auth\\" />\\n            </intent-filter>";
+              xml = xml.replace("</activity>", intent + "\\n        </activity>");
+            }
+            fs.writeFileSync(manifestPath, xml, "utf8");
+            const baseStylesPath = "android/app/src/main/res/values/styles.xml";
+            if (fs.existsSync(baseStylesPath)) {
+              const baseStyles = fs.readFileSync(baseStylesPath, "utf8");
+              const patched = baseStyles.replace(
+                /<\\/style>/g,
+                "        <item name=\\"android:windowOptOutEdgeToEdgeEnforcement\\">true</item>\\n        <item name=\\"android:statusBarColor\\">#05384C</item>\\n        <item name=\\"android:navigationBarColor\\">#05384C</item>\\n    </style>"
+              );
+              const v35Dir = "android/app/src/main/res/values-v35";
+              fs.mkdirSync(v35Dir, { recursive: true });
+              fs.writeFileSync(v35Dir + "/styles.xml", patched, "utf8");
+            }
+          '
+
+      - name: Configure Signing Keystore and Monotonic versionCode
+        env:
+          RUN_NUM: \${{ github.run_number }}
+          VER_NAME: \${{ github.event.inputs.version_name || '1.0' }}
+          KS_B64: \${{ secrets.FRESHLY_KEYSTORE_BASE64 }}
+          KS_PASS: \${{ secrets.FRESHLY_KEYSTORE_PASSWORD }}
+          KS_ALIAS: \${{ secrets.FRESHLY_KEYSTORE_ALIAS }}
+          KEY_PASS: \${{ secrets.FRESHLY_KEY_PASSWORD }}
+        run: |
+          BUILD_GRADLE="android/app/build.gradle"
+          VERSION_CODE=\$((RUN_NUM + 1000000))
+          sed -i -E "s/(versionCode[[:space:]]*=?[[:space:]]*)[0-9]+/\\1\${VERSION_CODE}/" "\$BUILD_GRADLE"
+          sed -i -E "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]+\"/\\1\"\${VER_NAME}.\${RUN_NUM}\"/" "\$BUILD_GRADLE"
+
+          if [ -n "\$KS_B64" ] && [ -n "\$KS_PASS" ]; then
+            ALIAS_VAL="\${KS_ALIAS:-freshly}"
+            KEY_PASS_VAL="\${KEY_PASS:-\$KS_PASS}"
+            printf '%s' "\$KS_B64" | tr -d '[:space:]' | base64 -d > android/app/freshly-release.keystore
+            keytool -list -keystore android/app/freshly-release.keystore -storepass "\$KS_PASS" -alias "\$ALIAS_VAL" > /dev/null
+            cat <<EOF > android/keystore.properties
+          storeFile=freshly-release.keystore
+          storePassword=\${KS_PASS}
+          keyAlias=\${ALIAS_VAL}
+          keyPassword=\${KEY_PASS_VAL}
+          EOF
+            node --input-type=commonjs -e '
+              const fs = require("fs");
+              const gp = "android/app/build.gradle";
+              let gradle = fs.readFileSync(gp, "utf8");
+              if (!gradle.includes("keystore.properties")) {
+                const header = "def keystorePropertiesFile = rootProject.file(\\"keystore.properties\\")\\ndef keystoreProperties = new Properties()\\nif (keystorePropertiesFile.exists()) {\\n    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\\n}\\n\\n";
+                gradle = gradle.replace(/\\bandroid\\s*\\{/, header + "android {");
+                gradle = gradle.replace(
+                  /buildTypes\\s*\\{/,
+                  "signingConfigs {\\n        release {\\n            storeFile file(keystoreProperties[\\"storeFile\\"])\\n            storePassword keystoreProperties[\\"storePassword\\"]\\n            keyAlias keystoreProperties[\\"keyAlias\\"]\\n            keyPassword keystoreProperties[\\"keyPassword\\"]\\n        }\\n    }\\n    buildTypes {"
+                );
+                gradle = gradle.replace(
+                  /(buildTypes\\s*\\{[\\s\\S]*?\\brelease\\s*\\{)/,
+                  "\$1\\n            signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(gp, gradle, "utf8");
+              }
+            '
+            echo "USE_RELEASE_SIGNING=true" >> "\$GITHUB_ENV"
+            echo "✅ Release Keystore verified (alias: \${ALIAS_VAL}, versionCode: \${VERSION_CODE})" >> "\$GITHUB_STEP_SUMMARY"
+          else
+            echo "USE_RELEASE_SIGNING=false" >> "\$GITHUB_ENV"
+            echo "⚠️ Using DEBUG keystore fallback because FRESHLY_KEYSTORE_BASE64 / FRESHLY_KEYSTORE_PASSWORD secrets are not set." >> "\$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build Universal Installable APK
+        env:
+          RUN_NUM: \${{ github.run_number }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ "\$USE_RELEASE_SIGNING" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+            APK_OUT="../FRESHLY-v\${RUN_NUM}-release-universal.apk"
+            cp app/build/outputs/apk/release/app-release.apk "\$APK_OUT"
+          else
+            ./gradlew assembleDebug --no-daemon
+            APK_OUT="../FRESHLY-v\${RUN_NUM}-debug-universal.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "\$APK_OUT"
+          fi
+          unzip -t "\$APK_OUT" > /dev/null
+          ls -lh "\$APK_OUT"
+          keytool -printcert -jarfile "\$APK_OUT" | grep -E "Owner:|SHA256:" || true
+
+      - name: Upload Updatable APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FRESHLY-Android-APK-v\${{ github.run_number }}
+          path: FRESHLY-v*-universal.apk
+          retention-days: 90
+
+      - name: Publish Direct Download APK to GitHub Releases
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          RUN_NUM: \${{ github.run_number }}
+        run: |
+          VERSION_CODE=\$((RUN_NUM + 1000000))
+          APK_FILE=\$(ls FRESHLY-v*-universal.apk | head -n 1)
+          if ! gh release create "v1.0.\${RUN_NUM}" "\$APK_FILE" \\
+            --target "\${{ github.sha }}" \\
+            --title "FRESHLY v1.0.\${RUN_NUM}" \\
+            --notes "Direct APK download (no ZIP needed). versionCode=\${VERSION_CODE}, release_signed=\${USE_RELEASE_SIGNING}." \\
+            --latest; then
+            echo "⚠️ Release creation skipped (check Repo Settings -> Actions -> Workflow permissions -> Read and write)." >> "\$GITHUB_STEP_SUMMARY"
+          fi
+`;
 
 type AdminTab =
   | 'pos'
@@ -127,6 +326,7 @@ interface AdminDashboardViewProps {
   auditLogs: AuditLog[];
   authError?: string | null;
   onSignIn: () => Promise<void>;
+  onSignInAlternative?: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onEnableDemo: () => void;
   onPreviewRoleChange?: (role: StaffRole) => void;
@@ -296,6 +496,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   auditLogs,
   authError,
   onSignIn,
+  onSignInAlternative,
   onSignOut,
   onEnableDemo,
   onPreviewRoleChange,
@@ -430,7 +631,40 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   );
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSavedMsg, setSettingsSavedMsg] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedWorkflow, setCopiedWorkflow] = useState(false);
   const activeTheme = useMemo(() => getAppTheme(settingsDraft.appTheme || settings.appTheme), [settingsDraft.appTheme, settings.appTheme]);
+
+  const handleDownloadApkBundle = () => {
+    const apkConfig = {
+      packageId: 'com.freshly.beveridge',
+      appName: 'FRESHLY',
+      fullBrandName: 'FRESHLY · Premier Beveridge Co',
+      webDir: 'dist',
+      bundledAllInOne: true,
+      updatableInPlace: true,
+      updateRequirement:
+        'Keep identical packageId (com.freshly.beveridge), same signing keystore, and increment versionCode on every build',
+      workflowFile: '.github/workflows/build-android-apk.yml',
+      icons: {
+        icon512: '/pwa-512x512.png',
+        maskable512: '/pwa-maskable-512x512.png',
+        icon192: '/pwa-192x192.png',
+        appleTouch: '/apple-touch-icon.png',
+      },
+      appVersionName: '1.0.0',
+      appVersionCode: 1,
+    };
+    const blob = new Blob([JSON.stringify(apkConfig, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'freshly-apk-config.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const hasSW = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
 
   const currentStaffRecord = useMemo(
     () =>
@@ -704,7 +938,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   }, [staffRole, activeTab, tabs]);
 
+  React.useEffect(() => {
+    if (!isAdmin && !isDemoMode && !isCapacitorNative()) {
+      preloadGoogleGsi().catch(() => {});
+    }
+  }, [isAdmin, isDemoMode]);
+
   if (!isAdmin && !isDemoMode) {
+    const inIframe = typeof window !== 'undefined' && (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
     return (
       <div className="max-w-lg mx-auto px-4 py-14">
         <div className="bg-white border border-sky-100 rounded-3xl p-8 shadow-sm text-center space-y-5">
@@ -758,6 +1006,44 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <LogIn className="w-4 h-4" />
               <span>{t.signInGoogle}</span>
             </button>
+            {authError && !isCapacitorNative() && onSignInAlternative && (
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={async () => {
+                  if (signingIn) return;
+                  setSigningIn(true);
+                  try {
+                    await onSignInAlternative();
+                  } finally {
+                    setSigningIn(false);
+                  }
+                }}
+                className="w-full min-h-[44px] px-5 rounded-xl bg-sky-50 border border-[#0284C7] text-[#0B4F6C] text-xs font-bold flex items-center justify-center gap-2 hover:bg-sky-100 disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>
+                  {lang === 'ar'
+                    ? 'الطريقة البديلة: تسجيل الدخول المباشر عبر Google'
+                    : 'Alternative: Direct Google Sign-In'}
+                </span>
+              </button>
+            )}
+            {authError && !isCapacitorNative() && inIframe && typeof window !== 'undefined' && (
+              <a
+                href={window.location.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[44px] px-5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold flex items-center justify-center gap-2 hover:bg-amber-100 transition-colors"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>
+                  {lang === 'ar'
+                    ? 'فتح في تبويب متصفح مستقل لتسجيل الدخول'
+                    : 'Open in Standalone Tab to Sign In'}
+                </span>
+              </a>
+            )}
             <button
               type="button"
               onClick={onEnableDemo}
@@ -2997,319 +3283,435 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* TAB 8: STORE SETTINGS & THERMAL PRINTER */}
+      {/* TAB 8: STORE SETTINGS & THERMAL PRINTER + MOBILE/APK SETUP */}
       {activeTab === 'settings' && effectivePerms.settings && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setSavingSettings(true);
-            try {
-              await onSaveSettings(settingsDraft);
-              setSettingsSavedMsg(true);
-              setTimeout(() => setSettingsSavedMsg(false), 3000);
-            } finally {
-              setSavingSettings(false);
-            }
-          }}
-          className="bg-white border border-sky-100 rounded-2xl p-6 space-y-6"
-        >
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div>
-              <label className="text-xs font-semibold text-[#06283D] block mb-1.5">Café Name</label>
-              <input
-                type="text"
-                required
-                maxLength={80}
-                value={settingsDraft.cafeName}
-                onChange={(e) => setSettingsDraft({ ...settingsDraft, cafeName: e.target.value })}
-                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-sm"
-              />
+        <div className="space-y-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingSettings(true);
+              try {
+                await onSaveSettings(settingsDraft);
+                setSettingsSavedMsg(true);
+                setTimeout(() => setSettingsSavedMsg(false), 3000);
+              } finally {
+                setSavingSettings(false);
+              }
+            }}
+            className="bg-white border border-sky-100 rounded-2xl p-6 space-y-6"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div>
+                <label className="text-xs font-semibold text-[#06283D] block mb-1.5">Café Name</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={settingsDraft.cafeName}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, cafeName: e.target.value })}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-[#06283D] block mb-1.5">Tagline</label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={settingsDraft.tagline}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, tagline: e.target.value })}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-sm"
+                />
+              </div>
             </div>
-            <div>
-              <label className="text-xs font-semibold text-[#06283D] block mb-1.5">Tagline</label>
-              <input
-                type="text"
-                maxLength={160}
-                value={settingsDraft.tagline}
-                onChange={(e) => setSettingsDraft({ ...settingsDraft, tagline: e.target.value })}
-                className="w-full min-h-[42px] px-3.5 rounded-xl border border-sky-200 text-sm"
-              />
-            </div>
-          </div>
 
-          {/* App & Menu Theme Studio */}
-          <div className="p-5 rounded-2xl bg-[#F4FAFC] border border-sky-200 space-y-3">
-            <div>
-              <h4 className="text-sm font-bold text-[#06283D] flex items-center gap-2">
-                <Palette className="w-4 h-4 text-[#0284C7]" />
-                <span>{t.appThemesSectionTitle}</span>
-              </h4>
-              <p className="text-xs text-slate-500 mt-0.5">{t.appThemesSectionSub}</p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {(Object.keys(APP_THEMES) as AppThemeId[]).map((themeKey) => {
-                const theme = APP_THEMES[themeKey];
-                const isSelected = (settingsDraft.appTheme || 'coastal_gold') === themeKey;
-                return (
-                  <button
-                    key={themeKey}
-                    type="button"
-                    onClick={() => setSettingsDraft({ ...settingsDraft, appTheme: themeKey })}
-                    className={`p-3.5 rounded-2xl border-2 text-start transition-all cursor-pointer flex flex-col gap-2.5 ${
-                      isSelected
-                        ? 'border-[#0284C7] bg-white ring-2 ring-[#0284C7]/25 shadow-sm'
-                        : 'border-sky-100 bg-white/85 hover:border-sky-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="w-6 h-6 rounded-lg border border-black/10 shadow-2xs"
-                          style={{ backgroundColor: theme.primaryHex }}
-                        />
-                        <span
-                          className="w-6 h-6 rounded-lg border border-black/10 shadow-2xs"
-                          style={{ backgroundColor: theme.accentHex }}
-                        />
-                        <span
-                          className="w-6 h-6 rounded-lg border border-slate-300 shadow-2xs"
-                          style={{ backgroundColor: theme.pageBgHex }}
-                        />
-                      </div>
-                      {isSelected && (
-                        <CheckCircle2 className="w-4 h-4 text-[#0284C7] shrink-0" />
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-[#06283D]">
-                        {getThemeDisplayName(theme, lang)}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
-                        {lang === 'ar' ? theme.descAr : theme.descEn}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Logo Recoloring Palette & Custom Brand Logo Upload */}
-          <div className="space-y-4">
-            <div>
-              <label className="text-xs font-semibold text-[#06283D] block mb-2.5">
-                {t.logoPaletteLabel}
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {(Object.keys(LOGO_PALETTES) as LogoPalette[]).map((palKey) => {
-                  const p = LOGO_PALETTES[palKey];
-                  const active = settingsDraft.logoPalette === palKey;
+            {/* App & Menu Theme Studio */}
+            <div className="p-5 rounded-2xl bg-[#F4FAFC] border border-sky-200 space-y-3">
+              <div>
+                <h4 className="text-sm font-bold text-[#06283D] flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-[#0284C7]" />
+                  <span>{t.appThemesSectionTitle}</span>
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">{t.appThemesSectionSub}</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {(Object.keys(APP_THEMES) as AppThemeId[]).map((themeKey) => {
+                  const theme = APP_THEMES[themeKey];
+                  const isSelected = (settingsDraft.appTheme || 'coastal_gold') === themeKey;
                   return (
                     <button
-                      key={palKey}
+                      key={themeKey}
                       type="button"
-                      onClick={() => setSettingsDraft({ ...settingsDraft, logoPalette: palKey })}
-                      className={`p-3 rounded-2xl border flex items-center gap-3 text-start transition-all cursor-pointer ${
-                        active ? 'border-[#0284C7] bg-sky-50' : 'border-slate-200 hover:bg-slate-50'
+                      onClick={() => setSettingsDraft({ ...settingsDraft, appTheme: themeKey })}
+                      className={`p-3.5 rounded-2xl border-2 text-start transition-all cursor-pointer flex flex-col gap-2.5 ${
+                        isSelected
+                          ? 'border-[#0284C7] bg-white ring-2 ring-[#0284C7]/25 shadow-sm'
+                          : 'border-sky-100 bg-white/85 hover:border-sky-300'
                       }`}
                     >
-                      <CoastalLogo palette={palKey} logoUrl={settingsDraft.logoUrl} size={36} />
-                      <span className="text-xs font-semibold text-[#06283D]">
-                        {lang === 'ar' ? p.nameAr : p.nameEn}
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="w-6 h-6 rounded-lg border border-black/10 shadow-2xs"
+                            style={{ backgroundColor: theme.primaryHex }}
+                          />
+                          <span
+                            className="w-6 h-6 rounded-lg border border-black/10 shadow-2xs"
+                            style={{ backgroundColor: theme.accentHex }}
+                          />
+                          <span
+                            className="w-6 h-6 rounded-lg border border-slate-300 shadow-2xs"
+                            style={{ backgroundColor: theme.pageBgHex }}
+                          />
+                        </div>
+                        {isSelected && (
+                          <CheckCircle2 className="w-4 h-4 text-[#0284C7] shrink-0" />
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-[#06283D]">
+                          {getThemeDisplayName(theme, lang)}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                          {lang === 'ar' ? theme.descAr : theme.descEn}
+                        </div>
+                      </div>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#F4FAFC] border border-sky-100 flex flex-col sm:flex-row items-center gap-4">
-              <CoastalLogo
-                palette={settingsDraft.logoPalette}
-                logoUrl={settingsDraft.logoUrl}
-                variant="goldCrest"
-                size={64}
-              />
-              <div className="flex-1 w-full space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-2 min-h-[38px] px-4 rounded-xl bg-[#0284C7] text-white text-xs font-semibold cursor-pointer hover:bg-[#0369A1]">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{t.uploadLogoLabel}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const dataUrl = await compressImageFileToDataUrl(file);
-                        setSettingsDraft({ ...settingsDraft, logoUrl: dataUrl });
-                      }}
-                    />
-                  </label>
-                  {settingsDraft.logoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setSettingsDraft({ ...settingsDraft, logoUrl: '' })}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>{t.resetDefaultLogo}</span>
-                    </button>
-                  )}
+            {/* Logo Recoloring Palette & Custom Brand Logo Upload */}
+            <div className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-[#06283D] block mb-2.5">
+                  {t.logoPaletteLabel}
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {(Object.keys(LOGO_PALETTES) as LogoPalette[]).map((palKey) => {
+                    const p = LOGO_PALETTES[palKey];
+                    const active = settingsDraft.logoPalette === palKey;
+                    return (
+                      <button
+                        key={palKey}
+                        type="button"
+                        onClick={() => setSettingsDraft({ ...settingsDraft, logoPalette: palKey })}
+                        className={`p-3 rounded-2xl border flex items-center gap-3 text-start transition-all cursor-pointer ${
+                          active ? 'border-[#0284C7] bg-sky-50' : 'border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <CoastalLogo palette={palKey} logoUrl={settingsDraft.logoUrl} size={36} />
+                        <span className="text-xs font-semibold text-[#06283D]">
+                          {lang === 'ar' ? p.nameAr : p.nameEn}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <input
-                  type="text"
-                  placeholder="Logo Image URL (optional)..."
-                  value={settingsDraft.logoUrl || ''}
-                  onChange={(e) => setSettingsDraft({ ...settingsDraft, logoUrl: e.target.value })}
-                  className="w-full min-h-[36px] px-3 rounded-lg border border-sky-200 bg-white text-xs"
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#F4FAFC] border border-sky-100 flex flex-col sm:flex-row items-center gap-4">
+                <CoastalLogo
+                  palette={settingsDraft.logoPalette}
+                  logoUrl={settingsDraft.logoUrl}
+                  variant="goldCrest"
+                  size={64}
                 />
+                <div className="flex-1 w-full space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 min-h-[38px] px-4 rounded-xl bg-[#0284C7] text-white text-xs font-semibold cursor-pointer hover:bg-[#0369A1]">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{t.uploadLogoLabel}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const dataUrl = await compressImageFileToDataUrl(file);
+                          setSettingsDraft({ ...settingsDraft, logoUrl: dataUrl });
+                        }}
+                      />
+                    </label>
+                    {settingsDraft.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsDraft({ ...settingsDraft, logoUrl: '' })}
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{t.resetDefaultLogo}</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Logo Image URL (optional)..."
+                    value={settingsDraft.logoUrl || ''}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, logoUrl: e.target.value })}
+                    className="w-full min-h-[36px] px-3 rounded-lg border border-sky-200 bg-white text-xs"
+                  />
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Exchange Rates & Taxes */}
-          <div>
-            <div className="text-xs font-semibold text-[#06283D] mb-2.5">{t.exchangeRatesLabel}</div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {/* Exchange Rates & Taxes */}
+            <div>
+              <div className="text-xs font-semibold text-[#06283D] mb-2.5">{t.exchangeRatesLabel}</div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div>
+                  <label className="text-[11px] text-slate-500 block mb-1">Default Currency</label>
+                  <select
+                    value={settingsDraft.defaultCurrency}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        defaultCurrency: e.target.value as Currency,
+                      })
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-semibold"
+                  >
+                    <option value="EGP">EGP</option>
+                    <option value="EUR">EUR</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-500 block mb-1">{t.rateUsdToEgp}</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1"
+                    value={settingsDraft.rateEgpPerUsd}
+                    onChange={(e) => {
+                      const nextUsd = Math.max(1, Number(e.target.value));
+                      const curEurToEgp = (settingsDraft.rateEgpPerUsd || 50) / (settingsDraft.rateEurPerUsd || 0.925926);
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        rateEgpPerUsd: nextUsd,
+                        rateEurPerUsd: Number((nextUsd / Math.max(1, curEurToEgp)).toFixed(6)),
+                      });
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-500 block mb-1">{t.rateEurToEgp}</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1"
+                    value={Number(
+                      ((settingsDraft.rateEgpPerUsd || 50) / (settingsDraft.rateEurPerUsd || 0.925926)).toFixed(2)
+                    )}
+                    onChange={(e) => {
+                      const nextEurToEgp = Math.max(1, Number(e.target.value));
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        rateEurPerUsd: Number(((settingsDraft.rateEgpPerUsd || 50) / nextEurToEgp).toFixed(6)),
+                      });
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-500 block mb-1">Tax %</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={settingsDraft.taxPercent}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, taxPercent: Number(e.target.value) })
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-500 block mb-1">Service %</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={settingsDraft.serviceFeePercent}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        serviceFeePercent: Number(e.target.value),
+                      })
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Thermal Settings */}
+            <div>
+              <div className="text-xs font-semibold text-[#06283D] mb-2.5">{t.thermalSettingsLabel}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-slate-500 block mb-1">Paper Width</label>
+                  <select
+                    value={settingsDraft.thermalWidth}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        thermalWidth: e.target.value as '58mm' | '80mm',
+                      })
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-semibold"
+                  >
+                    <option value="58mm">58mm</option>
+                    <option value="80mm">80mm</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-500 block mb-1">Receipt Footer</label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={settingsDraft.receiptFooter}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, receiptFooter: e.target.value })
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4">
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="min-h-[44px] px-6 rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
+              >
+                {t.saveChanges}
+              </button>
+              {settingsSavedMsg && (
+                <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
+                  <CheckCircle2 className="w-4 h-4" /> Saved
+                </span>
+              )}
+            </div>
+          </form>
+
+          {/* Mobile App / PWA & Android APK Readiness (Admin / Cashier Settings Only) */}
+          <div className="bg-white border border-sky-100 rounded-2xl p-6 shadow-xs space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-sky-50 flex items-center justify-center text-[#0284C7]">
+                <Smartphone className="w-5 h-5" />
+              </div>
               <div>
-                <label className="text-[11px] text-slate-500 block mb-1">Default Currency</label>
-                <select
-                  value={settingsDraft.defaultCurrency}
-                  onChange={(e) =>
-                    setSettingsDraft({
-                      ...settingsDraft,
-                      defaultCurrency: e.target.value as Currency,
-                    })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-semibold"
+                <h3 className="text-base font-bold text-[#06283D]">{t.apkReadinessTitle}</h3>
+                <p className="text-xs text-slate-500">{t.apkReadinessSub}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                <span className="font-medium text-[#06283D]">Package ID (Updatable APK)</span>
+                <span className="font-mono-tabular text-[#0B4F6C] font-semibold">com.freshly.beveridge</span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                <span className="font-medium text-[#06283D]">Web App Manifest + Icons + Favicon</span>
+                <span className="text-emerald-700 font-semibold">Ready</span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                <span className="font-medium text-[#06283D]">Capacitor + GitHub APK Action</span>
+                <span className="text-emerald-700 font-semibold">Configured</span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100">
+                <span className="font-medium text-[#06283D]">Service Worker & Auto-Update</span>
+                <span className="text-emerald-700 font-semibold">{hasSW ? 'Active' : 'Supported'}</span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-100 text-xs text-slate-700 space-y-2.5">
+              <div className="font-semibold text-[#06283D] flex items-center gap-1.5">
+                <Wifi className="w-3.5 h-3.5 text-[#0284C7]" />
+                <span>
+                  {lang === 'ar'
+                    ? 'تثبيت وتحديث تطبيق أندرويد (APK مستقل بالكامل)'
+                    : 'Install & Update Standalone Android APK'}
+                </span>
+              </div>
+              <p className="leading-relaxed">
+                {lang === 'ar'
+                  ? '1) التثبيت الفوري على الموبايل (بدون انتظار): افتح التطبيق في متصفح Chrome على الهاتف واضغط زر "تثبيت التطبيق" أو اختر "إضافة إلى الشاشة الرئيسية" ليتثبت كتطبيق أندرويد يتحدث تلقائياً.'
+                  : '1) Instant Mobile Install: Open this app in Chrome on Android and tap "Install App" (or "Add to Home Screen") for an auto-updating native-like app.'}
+              </p>
+              <p className="leading-relaxed">
+                {lang === 'ar'
+                  ? '2) ملف APK مجمّع في ملف واحد وقابل للتحديث: تم تجهيز المشروع بـ Capacitor + GitHub Actions (build-android-apk.yml) لتجميع كل ملفات الموقع والصور داخل ملف APK واحد بالهوية (com.freshly.beveridge) وبنفس التوقيع بحيث يثبّت التحديث الجديد فوق القديم دون فقدان البيانات.'
+                  : '2) All-in-One Updatable .apk: Configured with Capacitor + GitHub Actions (build-android-apk.yml) bundling all dist/ assets inside a single com.freshly.beveridge APK with preserved signing key and incrementing versionCode.'}
+              </p>
+              <p className="leading-relaxed text-amber-800 bg-amber-50/90 border border-amber-200 rounded-lg p-2.5">
+                {lang === 'ar'
+                  ? 'ملاحظة مهمة حول PWABuilder: موقع PWABuilder لا يستطيع سحب روابط المعاينة المؤقتة (ais-pre-*.run.app) ويعطي خطأ 403/400 بسبب حماية الخادم، لذلك يُفضّل استخدام ملف الـ APK المجمّع عبر GitHub Actions أو التثبيت المباشر من Chrome (أو النشر على Firebase Hosting أولاً).'
+                  : 'Note about PWABuilder: AI Studio preview URLs (ais-pre-*.run.app) block automated external scrapers with 403/400 errors. Use the bundled Capacitor GitHub Actions APK or direct Chrome Install (or deploy to Firebase Hosting if using PWABuilder).'}
+              </p>
+              <div className="flex items-center gap-2 pt-1">
+                <code
+                  dir="ltr"
+                  className="flex-1 text-left px-2.5 py-2 rounded-lg bg-[#06283D] text-sky-100 font-mono-tabular text-[11px] truncate"
                 >
-                  <option value="EGP">EGP</option>
-                  <option value="EUR">EUR</option>
-                  <option value="USD">USD</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-500 block mb-1">{t.rateUsdToEgp}</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="1"
-                  value={settingsDraft.rateEgpPerUsd}
-                  onChange={(e) => {
-                    const nextUsd = Math.max(1, Number(e.target.value));
-                    const curEurToEgp = (settingsDraft.rateEgpPerUsd || 50) / (settingsDraft.rateEurPerUsd || 0.925926);
-                    setSettingsDraft({
-                      ...settingsDraft,
-                      rateEgpPerUsd: nextUsd,
-                      rateEurPerUsd: Number((nextUsd / Math.max(1, curEurToEgp)).toFixed(6)),
-                    });
+                  {getPublicAppOrigin()}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                      navigator.clipboard.writeText(getPublicAppOrigin());
+                      setCopiedUrl(true);
+                      setTimeout(() => setCopiedUrl(false), 2000);
+                    }
                   }}
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-500 block mb-1">{t.rateEurToEgp}</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="1"
-                  value={Number(
-                    ((settingsDraft.rateEgpPerUsd || 50) / (settingsDraft.rateEurPerUsd || 0.925926)).toFixed(2)
-                  )}
-                  onChange={(e) => {
-                    const nextEurToEgp = Math.max(1, Number(e.target.value));
-                    setSettingsDraft({
-                      ...settingsDraft,
-                      rateEurPerUsd: Number(((settingsDraft.rateEgpPerUsd || 50) / nextEurToEgp).toFixed(6)),
-                    });
-                  }}
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-500 block mb-1">Tax %</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={settingsDraft.taxPercent}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, taxPercent: Number(e.target.value) })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-500 block mb-1">Service %</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={settingsDraft.serviceFeePercent}
-                  onChange={(e) =>
-                    setSettingsDraft({
-                      ...settingsDraft,
-                      serviceFeePercent: Number(e.target.value),
-                    })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs tabular-nums"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Thermal Settings */}
-          <div>
-            <div className="text-xs font-semibold text-[#06283D] mb-2.5">{t.thermalSettingsLabel}</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] text-slate-500 block mb-1">Paper Width</label>
-                <select
-                  value={settingsDraft.thermalWidth}
-                  onChange={(e) =>
-                    setSettingsDraft({
-                      ...settingsDraft,
-                      thermalWidth: e.target.value as '58mm' | '80mm',
-                    })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs font-semibold"
+                  className="min-h-[34px] px-3 rounded-lg bg-[#0B4F6C] text-white text-[11px] font-semibold flex items-center gap-1 hover:bg-[#06283D] cursor-pointer shrink-0"
                 >
-                  <option value="58mm">58mm</option>
-                  <option value="80mm">80mm</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-500 block mb-1">Receipt Footer</label>
-                <input
-                  type="text"
-                  maxLength={200}
-                  value={settingsDraft.receiptFooter}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, receiptFooter: e.target.value })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs"
-                />
+                  {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedUrl ? 'OK' : lang === 'ar' ? 'نسخ الرابط' : 'Copy URL'}</span>
+                </button>
               </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-4">
-            <button
-              type="submit"
-              disabled={savingSettings}
-              className="min-h-[44px] px-6 rounded-xl bg-[#0B4F6C] text-white text-sm font-semibold hover:bg-[#06283D] cursor-pointer"
-            >
-              {t.saveChanges}
-            </button>
-            {settingsSavedMsg && (
-              <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
-                <CheckCircle2 className="w-4 h-4" /> Saved
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <PWAInstallButton lang={lang} />
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                    navigator.clipboard.writeText(GITHUB_APK_WORKFLOW_YAML);
+                    setCopiedWorkflow(true);
+                    setTimeout(() => setCopiedWorkflow(false), 2500);
+                  }
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+              >
+                {copiedWorkflow ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>
+                  {copiedWorkflow
+                    ? lang === 'ar'
+                      ? 'تم نسخ كود GitHub Action!'
+                      : 'Workflow YAML Copied!'
+                    : lang === 'ar'
+                    ? 'نسخ كود بناء APK على GitHub'
+                    : 'Copy GitHub APK Workflow'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadApkBundle}
+                className="min-h-[40px] px-4 rounded-xl border border-sky-200 bg-[#F4FAFC] text-[#0B4F6C] text-xs font-semibold flex items-center gap-1.5 hover:bg-sky-100 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t.downloadApkConfig}</span>
+              </button>
+            </div>
           </div>
-        </form>
+        </div>
       )}
 
       {/* TAB 9: SHIFT Z-REPORT AUTOMATION */}

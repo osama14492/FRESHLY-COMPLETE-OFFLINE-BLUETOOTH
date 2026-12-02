@@ -29,6 +29,7 @@ import {
   handleFirestoreError,
   OperationType,
   signInWithGoogleCredential,
+  signInWithGoogleGsiDirect,
   signInWithGoogleSafe,
   signOutAdmin,
   testConnection,
@@ -198,6 +199,10 @@ export default function App() {
   const initialOrdersLoadedRef = useRef<boolean>(false);
   const lastTrackedStatusRef = useRef<string | null>(null);
   const routeHistoryRef = useRef<AppRoute[]>([params.get('track') ? 'tracker' : 'menu']);
+  const lastBackPressAtRef = useRef<number>(0);
+  const lastHandledDeepLinkRef = useRef<string>('');
+  const langRef = useRef<Language>(lang);
+  langRef.current = lang;
   const latestNavStateRef = useRef<{
     route: AppRoute;
     hasReceipt: boolean;
@@ -233,7 +238,7 @@ export default function App() {
     });
   };
 
-  // Smart Mobile Back Button: Scroll to top if scrolled down, else close active modal or go back to previous screen
+  // Smart Mobile Back Button: Close active modal first -> scroll top -> previous screen -> double-back guard on menu
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     try {
@@ -243,11 +248,6 @@ export default function App() {
     }
 
     const handleBackAction = (): boolean => {
-      if (window.scrollY > 80) {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        return true;
-      }
-
       const snap = latestNavStateRef.current;
       if (snap.hasReceipt) {
         setReceiptOrder(null);
@@ -255,6 +255,11 @@ export default function App() {
       }
       if (snap.hasMenuModal) {
         setCloseModalSignal((n) => n + 1);
+        return true;
+      }
+
+      if (window.scrollY > 80) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         return true;
       }
 
@@ -273,7 +278,19 @@ export default function App() {
         return true;
       }
 
-      return false;
+      const now = Date.now();
+      if (now - lastBackPressAtRef.current < 2000) {
+        lastBackPressAtRef.current = 0;
+        return false;
+      }
+      lastBackPressAtRef.current = now;
+      const exitPrompt =
+        langRef.current === 'ar'
+          ? 'اضغط زر الرجوع مرة أخرى للخروج'
+          : 'Press back again to exit';
+      setToastMsg(exitPrompt);
+      setTimeout(() => setToastMsg((curr) => (curr === exitPrompt ? null : curr)), 2000);
+      return true;
     };
 
     const handlePopState = () => {
@@ -296,35 +313,45 @@ export default function App() {
     };
   }, []);
 
-  // Native Deep Link Google Auth Return Handler (freshly://auth#idToken=...&accessToken=...)
+  // Native Deep Link Google Auth Return Handler (freshly://auth?idToken=...&accessToken=...)
   useEffect(() => {
     if (!isNativeApp) return undefined;
     return registerNativeDeepLink(async (rawUrl) => {
       if (!rawUrl || !rawUrl.startsWith('freshly://auth')) return;
+      if (lastHandledDeepLinkRef.current === rawUrl) return;
+      lastHandledDeepLinkRef.current = rawUrl;
+
+      navigateTo('admin');
+      closeSystemBrowser().catch(() => {});
+
       try {
         const delimIdx = rawUrl.search(/[?#]/);
         const queryOrHash = delimIdx >= 0 ? rawUrl.slice(delimIdx + 1).replace(/#/g, '&') : '';
         const qp = new URLSearchParams(queryOrHash);
         const idToken = qp.get('idToken');
         const accessToken = qp.get('accessToken');
-        await closeSystemBrowser();
         const res = await signInWithGoogleCredential(idToken, accessToken);
         if (res.ok) {
           setAuthErrorMsg(null);
-          navigateTo('admin');
         } else {
+          const detail = res.errorCode || res.errorMessage || '';
           const msg =
-            lang === 'ar'
-              ? 'تعذر إتمام تسجيل الدخول عبر Google. يمكنك المحاولة مرة أخرى.'
-              : 'Google Sign-In did not complete. Please try again.';
+            langRef.current === 'ar'
+              ? `تعذر إتمام تسجيل الدخول عبر Google${detail ? ` (${detail})` : ''}. يمكنك المحاولة مرة أخرى.`
+              : `Google Sign-In did not complete${detail ? ` (${detail})` : ''}. Please try again.`;
           setAuthErrorMsg(msg);
           showToast(msg);
         }
-      } catch {
-        // Ignore malformed deep links
+      } catch (err) {
+        const msg =
+          langRef.current === 'ar'
+            ? 'تعذر قراءة بيانات تسجيل الدخول من Google. أعد المحاولة.'
+            : `Failed to process Google Sign-In response (${err instanceof Error ? err.message : 'error'}).`;
+        setAuthErrorMsg(msg);
+        showToast(msg);
       }
     });
-  }, [isNativeApp, lang]);
+  }, [isNativeApp]);
 
   const t = TRANSLATIONS[lang];
 
@@ -355,7 +382,8 @@ export default function App() {
         setStaffPermissions(null);
         return;
       }
-      if (u.email === ADMIN_EMAIL && u.emailVerified) {
+      if ((u.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() && u.emailVerified) {
+        setAuthErrorMsg(null);
         setStaffRole('owner');
         setStaffPermissions(resolveEffectivePermissions('owner'));
         return;
@@ -2400,11 +2428,20 @@ export default function App() {
           const target = `freshly://auth?${qp.toString()}`;
           setBridgeDeepLink(target);
           window.location.href = target;
-        } else if (!res.ok && res.errorCode !== 'auth/popup-closed-by-user') {
+        } else if (res.ok) {
           setBridgeErr(
             lang === 'ar'
-              ? 'تعذر إتمام تسجيل الدخول عبر Google. يرجى المحاولة مرة أخرى.'
-              : 'Could not complete Google Sign-In. Please try again.'
+              ? 'لم يتم استلام رمز التحقق من Google. أعد المحاولة.'
+              : 'No Google token returned. Please try again.'
+          );
+        } else if (
+          res.errorCode !== 'auth/popup-closed-by-user' &&
+          res.errorCode !== 'auth/cancelled-popup-request'
+        ) {
+          setBridgeErr(
+            lang === 'ar'
+              ? `تعذر إتمام تسجيل الدخول عبر Google${res.errorCode ? ` (${res.errorCode})` : ''}. يرجى المحاولة مرة أخرى.`
+              : `Could not complete Google Sign-In${res.errorCode ? ` (${res.errorCode})` : ''}. Please try again.`
           );
         }
       } finally {
@@ -2698,6 +2735,30 @@ export default function App() {
                         ? 'تعذر إتمام تسجيل الدخول عبر Google. يمكنك المحاولة مرة أخرى.'
                         : 'Google Sign-In did not complete. Please try again.';
                   }
+                  setAuthErrorMsg(msg);
+                  showToast(msg);
+                } else {
+                  setAuthErrorMsg(null);
+                }
+              }}
+              onSignInAlternative={async () => {
+                setAuthErrorMsg(null);
+                const res = await signInWithGoogleGsiDirect();
+                if (!res.ok) {
+                  if (
+                    res.errorCode === 'auth/popup-closed-by-user' ||
+                    res.errorCode === 'auth/cancelled-popup-request'
+                  ) {
+                    return;
+                  }
+                  const msg =
+                    res.errorCode === 'auth/popup-blocked'
+                      ? lang === 'ar'
+                        ? 'تم حظر النافذة المنبثقة. استخدم "فتح في تبويب متصفح مستقل" بالأسفل.'
+                        : 'Popup blocked by browser. Use "Open in Standalone Tab" below.'
+                      : lang === 'ar'
+                      ? `تعذر تسجيل الدخول المباشر${res.errorCode ? ` (${res.errorCode})` : ''}. جرّب فتح التطبيق في تبويب مستقل.`
+                      : `Direct Google Sign-In failed${res.errorCode ? ` (${res.errorCode})` : ''}. Try opening in a standalone tab.`;
                   setAuthErrorMsg(msg);
                   showToast(msg);
                 } else {

@@ -48,7 +48,8 @@ jobs:
 
       - name: Initialize Capacitor Android project, Plugins, Deep Link & Native Icons
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/assets@^4.0.0
+          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0
+          npm install --save-dev --legacy-peer-deps @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/assets@^4.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -62,13 +63,28 @@ jobs:
           npx cap sync android
           node --input-type=commonjs -e '
             const fs = require("fs");
+            const pluginsJsonPath = "android/app/src/main/assets/capacitor.plugins.json";
+            if (!fs.existsSync(pluginsJsonPath)) {
+              throw new Error("Missing capacitor.plugins.json after cap sync android");
+            }
+            const pluginsJson = fs.readFileSync(pluginsJsonPath, "utf8");
+            for (const reqPlugin of ["@capacitor/app", "@capacitor/browser", "@capacitor/status-bar"]) {
+              if (!pluginsJson.includes(reqPlugin)) {
+                throw new Error("Capacitor plugin missing from Android sync: " + reqPlugin + " -> " + pluginsJson);
+              }
+            }
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(manifestPath, "utf8");
+            if (xml.includes("android:launchMode=\"")) {
+              xml = xml.replace(/android:launchMode="[^"]*"/, "android:launchMode=\"singleTask\"");
+            } else {
+              xml = xml.replace("<activity", "<activity\n            android:launchMode=\"singleTask\"");
+            }
             if (!xml.includes("android:scheme=\"freshly\"")) {
               const intent = "\n            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"freshly\" android:host=\"auth\" />\n            </intent-filter>";
               xml = xml.replace("</activity>", intent + "\n        </activity>");
-              fs.writeFileSync(manifestPath, xml, "utf8");
             }
+            fs.writeFileSync(manifestPath, xml, "utf8");
             const baseStylesPath = "android/app/src/main/res/values/styles.xml";
             if (fs.existsSync(baseStylesPath)) {
               const baseStyles = fs.readFileSync(baseStylesPath, "utf8");
@@ -92,9 +108,9 @@ jobs:
           KEY_PASS: ${{ secrets.FRESHLY_KEY_PASSWORD }}
         run: |
           BUILD_GRADLE="android/app/build.gradle"
-          VERSION_CODE=$((RUN_NUM + 100))
+          VERSION_CODE=$((RUN_NUM + 1000000))
           sed -i -E "s/(versionCode[[:space:]]*=?[[:space:]]*)[0-9]+/\1${VERSION_CODE}/" "$BUILD_GRADLE"
-          sed -i -E "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]+\"/\1\"${VER_NAME}.${VERSION_CODE}\"/" "$BUILD_GRADLE"
+          sed -i -E "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]+\"/\1\"${VER_NAME}.${RUN_NUM}\"/" "$BUILD_GRADLE"
 
           if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
             ALIAS_VAL="${KS_ALIAS:-freshly}"
@@ -147,6 +163,8 @@ jobs:
             APK_OUT="../FRESHLY-v${RUN_NUM}-debug-universal.apk"
             cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
           fi
+          unzip -t "$APK_OUT" > /dev/null
+          ls -lh "$APK_OUT"
           keytool -printcert -jarfile "$APK_OUT" | grep -E "Owner:|SHA256:" || true
 
       - name: Upload Updatable APK Artifact
@@ -161,10 +179,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_NUM: ${{ github.run_number }}
         run: |
-          VERSION_CODE=$((RUN_NUM + 100))
+          VERSION_CODE=$((RUN_NUM + 1000000))
           APK_FILE=$(ls FRESHLY-v*-universal.apk | head -n 1)
-          gh release create "v1.0.${VERSION_CODE}" "$APK_FILE" \
+          if ! gh release create "v1.0.${RUN_NUM}" "$APK_FILE" \
             --target "${{ github.sha }}" \
-            --title "FRESHLY v1.0.${VERSION_CODE}" \
-            --notes "Universal installable Android APK (versionCode ${VERSION_CODE}, release_signed=${USE_RELEASE_SIGNING})." \
-            --latest || true
+            --title "FRESHLY v1.0.${RUN_NUM}" \
+            --notes "Direct APK download (no ZIP needed). versionCode=${VERSION_CODE}, release_signed=${USE_RELEASE_SIGNING}." \
+            --latest; then
+            echo "⚠️ Release creation skipped (check Repo Settings -> Actions -> Workflow permissions -> Read and write)." >> "$GITHUB_STEP_SUMMARY"
+          fi

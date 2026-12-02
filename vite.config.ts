@@ -49,6 +49,7 @@ export default defineConfig(() => {
         manifest: pwaManifest,
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          navigateFallbackDenylist: [/^\/__/, /^\/api/],
           importScripts: ['/sw-notifications.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**', 'assets/aistudio/**'],
