@@ -1,3 +1,10 @@
+import {
+  checkNativeNotificationPermission,
+  isCapacitorNative,
+  requestNativeNotificationPermission,
+  scheduleNativeNotification,
+} from './capacitorBridge';
+
 let audioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {
@@ -42,7 +49,23 @@ export function playOrderAlertChime(type: 'new_order' | 'deal' | 'ready' = 'new_
   });
 }
 
+export async function getNotificationPermissionState(): Promise<NotificationPermission> {
+  if (isCapacitorNative()) {
+    const status = await checkNativeNotificationPermission();
+    if (status === 'granted') return 'granted';
+    if (status === 'denied') return 'denied';
+    return 'default';
+  }
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'denied';
+  }
+  return Notification.permission;
+}
+
 export async function requestBackgroundNotificationPermission(): Promise<NotificationPermission> {
+  if (isCapacitorNative()) {
+    return requestNativeNotificationPermission();
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'denied';
   }
@@ -65,6 +88,10 @@ export async function showBackgroundNotification(
   tag = 'bluewave-order',
   url = '/'
 ): Promise<void> {
+  if (isCapacitorNative()) {
+    await scheduleNativeNotification(title, body, tag);
+    return;
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 

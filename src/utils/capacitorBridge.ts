@@ -25,6 +25,28 @@ interface CapacitorWindow {
         setBackgroundColor?: (opts: { color: string }) => Promise<void>;
         setStyle?: (opts: { style: 'DARK' | 'LIGHT' | 'DEFAULT' }) => Promise<void>;
       };
+      LocalNotifications?: {
+        checkPermissions?: () => Promise<{ display?: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied' }>;
+        requestPermissions?: () => Promise<{ display?: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied' }>;
+        createChannel?: (channel: {
+          id: string;
+          name: string;
+          description?: string;
+          importance?: number;
+          vibration?: boolean;
+          visibility?: number;
+        }) => Promise<void>;
+        schedule?: (options: {
+          notifications: Array<{
+            id: number;
+            title: string;
+            body: string;
+            channelId?: string;
+            schedule?: { at: Date };
+            extra?: Record<string, unknown>;
+          }>;
+        }) => Promise<void>;
+      };
     };
   };
 }
@@ -166,4 +188,92 @@ export function registerNativeDeepLink(onUrl: (url: string) => void): () => void
     removed = true;
     handle?.remove?.();
   };
+}
+
+let channelCreated = false;
+const NATIVE_ALERT_CHANNEL_ID = 'freshly-alerts';
+
+export async function ensureNativeNotificationChannel(): Promise<void> {
+  if (channelCreated) return;
+  try {
+    const ln = getCap()?.Plugins?.LocalNotifications;
+    if (!ln?.createChannel) return;
+    await ln.createChannel({
+      id: NATIVE_ALERT_CHANNEL_ID,
+      name: 'FRESHLY Alerts',
+      description: 'Order updates, kitchen bells, and special café offers',
+      importance: 4,
+      vibration: true,
+      visibility: 1,
+    });
+    channelCreated = true;
+  } catch {
+    // Ignore on unsupported platforms
+  }
+}
+
+export async function checkNativeNotificationPermission(): Promise<'granted' | 'denied' | 'prompt'> {
+  try {
+    const ln = getCap()?.Plugins?.LocalNotifications;
+    if (!ln?.checkPermissions) return 'prompt';
+    const res = await ln.checkPermissions();
+    if (res?.display === 'granted') {
+      await ensureNativeNotificationChannel();
+      return 'granted';
+    }
+    if (res?.display === 'denied') return 'denied';
+    return 'prompt';
+  } catch {
+    return 'prompt';
+  }
+}
+
+export async function requestNativeNotificationPermission(): Promise<'granted' | 'denied'> {
+  try {
+    const ln = getCap()?.Plugins?.LocalNotifications;
+    if (!ln?.requestPermissions) return 'denied';
+    const res = await ln.requestPermissions();
+    if (res?.display === 'granted') {
+      await ensureNativeNotificationChannel();
+      return 'granted';
+    }
+    return 'denied';
+  } catch {
+    return 'denied';
+  }
+}
+
+export async function scheduleNativeNotification(
+  title: string,
+  body: string,
+  seedKey = ''
+): Promise<boolean> {
+  try {
+    const ln = getCap()?.Plugins?.LocalNotifications;
+    if (!ln?.schedule) return false;
+    const perm = await checkNativeNotificationPermission();
+    if (perm !== 'granted') return false;
+    await ensureNativeNotificationChannel();
+
+    let hash = Date.now() & 0x7fffffff;
+    for (let i = 0; i < seedKey.length; i++) {
+      hash = ((hash * 31) + seedKey.charCodeAt(i)) & 0x7fffffff;
+    }
+    const id = Math.max(1, hash);
+
+    await ln.schedule({
+      notifications: [
+        {
+          id,
+          title,
+          body,
+          channelId: NATIVE_ALERT_CHANNEL_ID,
+          schedule: { at: new Date(Date.now() + 250) },
+        },
+      ],
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -92,6 +92,7 @@ const ThermalReceiptModal = React.lazy(() =>
   import('./components/ThermalReceiptModal').then((m) => ({ default: m.ThermalReceiptModal }))
 );
 import {
+  getNotificationPermissionState,
   playOrderAlertChime,
   requestBackgroundNotificationPermission,
   showBackgroundNotification,
@@ -351,6 +352,29 @@ export default function App() {
         showToast(msg);
       }
     });
+  }, [isNativeApp]);
+
+  // Sync and prompt native Android 13+ notification permission on first APK open
+  useEffect(() => {
+    if (!isNativeApp) return;
+    let cancelled = false;
+    (async () => {
+      const current = await getNotificationPermissionState();
+      if (cancelled) return;
+      if (current === 'granted') {
+        setAlertsEnabled(true);
+        return;
+      }
+      if (current === 'default') {
+        const requested = await requestBackgroundNotificationPermission();
+        if (!cancelled) {
+          setAlertsEnabled(requested === 'granted');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [isNativeApp]);
 
   const t = TRANSLATIONS[lang];
@@ -823,7 +847,17 @@ export default function App() {
     playOrderAlertChime('deal');
     const perm = await requestBackgroundNotificationPermission();
     setAlertsEnabled(perm === 'granted');
-    showToast(perm === 'granted' ? t.alertsActive : 'Audio alerts enabled');
+    if (perm === 'granted') {
+      showToast(t.alertsActive);
+    } else if (isNativeApp) {
+      showToast(
+        lang === 'ar'
+          ? 'تم تفعيل جرس الصوت. يرجى السماح بالإشعارات من إعدادات التطبيق > الإشعارات.'
+          : 'Audio chime enabled. Please allow Notifications in Android App Settings > Notifications.'
+      );
+    } else {
+      showToast('Audio alerts enabled');
+    }
   };
 
   const handlePlaceOrder = async (payload: {

@@ -11,6 +11,9 @@
     "webContentsDebuggingEnabled": false
   },
   "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#05384C"
+    },
     "PushNotifications": {
       "presentationOptions": ["badge", "sound", "alert"]
     },

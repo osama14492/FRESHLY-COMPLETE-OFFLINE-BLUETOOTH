@@ -33,6 +33,7 @@ jobs:
           java-version: '21'
 
       - name: Cache Android Debug Keystore Fallback
+        id: debug_cache
         uses: actions/cache@v4
         with:
           path: ~/.android
@@ -48,7 +49,7 @@ jobs:
 
       - name: Initialize Capacitor Android project, Plugins, Deep Link & Native Icons
         run: |
-          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0
+          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/local-notifications@^7.0.0
           npm install --save-dev --legacy-peer-deps @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/assets@^4.0.0
           if [ ! -d "android" ]; then
             npx cap add android
@@ -68,7 +69,7 @@ jobs:
               throw new Error("Missing capacitor.plugins.json after cap sync android");
             }
             const pluginsJson = fs.readFileSync(pluginsJsonPath, "utf8");
-            for (const reqPlugin of ["@capacitor/app", "@capacitor/browser", "@capacitor/status-bar"]) {
+            for (const reqPlugin of ["@capacitor/app", "@capacitor/browser", "@capacitor/status-bar", "@capacitor/local-notifications"]) {
               if (!pluginsJson.includes(reqPlugin)) {
                 throw new Error("Capacitor plugin missing from Android sync: " + reqPlugin + " -> " + pluginsJson);
               }
@@ -83,6 +84,31 @@ jobs:
             if (!xml.includes("android:scheme=\"freshly\"")) {
               const intent = "\n            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"freshly\" android:host=\"auth\" />\n            </intent-filter>";
               xml = xml.replace("</activity>", intent + "\n        </activity>");
+            }
+            const extraManifestEntries = [
+              ["android.permission.ACCESS_NETWORK_STATE", "    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />"],
+              ["android.permission.ACCESS_WIFI_STATE", "    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\" />"],
+              ["android.permission.POST_NOTIFICATIONS", "    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />"],
+              ["android.permission.VIBRATE", "    <uses-permission android:name=\"android.permission.VIBRATE\" />"],
+              ["android.permission.CAMERA", "    <uses-permission android:name=\"android.permission.CAMERA\" />"],
+              ["android.permission.READ_MEDIA_IMAGES", "    <uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />"],
+              ["android.permission.READ_EXTERNAL_STORAGE", "    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />"],
+              ["android.permission.BLUETOOTH\"", "    <uses-permission android:name=\"android.permission.BLUETOOTH\" android:maxSdkVersion=\"30\" />"],
+              ["android.permission.BLUETOOTH_ADMIN", "    <uses-permission android:name=\"android.permission.BLUETOOTH_ADMIN\" android:maxSdkVersion=\"30\" />"],
+              ["android.permission.BLUETOOTH_CONNECT", "    <uses-permission android:name=\"android.permission.BLUETOOTH_CONNECT\" />"],
+              ["android.permission.BLUETOOTH_SCAN", "    <uses-permission android:name=\"android.permission.BLUETOOTH_SCAN\" android:usesPermissionFlags=\"neverForLocation\" />"],
+              ["android.permission.ACCESS_FINE_LOCATION", "    <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" android:maxSdkVersion=\"30\" />"],
+              ["android.hardware.camera", "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />"],
+              ["android.hardware.bluetooth\"", "    <uses-feature android:name=\"android.hardware.bluetooth\" android:required=\"false\" />"],
+              ["android.hardware.bluetooth_le", "    <uses-feature android:name=\"android.hardware.bluetooth_le\" android:required=\"false\" />"],
+              ["android.hardware.usb.host", "    <uses-feature android:name=\"android.hardware.usb.host\" android:required=\"false\" />"]
+            ];
+            const toInsert = extraManifestEntries
+              .filter(([needle]) => !xml.includes(needle))
+              .map(([, line]) => line)
+              .join("\n");
+            if (toInsert) {
+              xml = xml.replace("</manifest>", toInsert + "\n</manifest>");
             }
             fs.writeFileSync(manifestPath, xml, "utf8");
             const baseStylesPath = "android/app/src/main/res/values/styles.xml";
@@ -113,9 +139,14 @@ jobs:
           sed -i -E "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]+\"/\1\"${VER_NAME}.${RUN_NUM}\"/" "$BUILD_GRADLE"
 
           if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
-            ALIAS_VAL="${KS_ALIAS:-freshly}"
-            KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
             printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > android/app/freshly-release.keystore
+            if [ -n "$KS_ALIAS" ]; then
+              ALIAS_VAL="$KS_ALIAS"
+            else
+              DETECTED_ALIAS=$(keytool -list -keystore android/app/freshly-release.keystore -storepass "$KS_PASS" 2>/dev/null | awk -F',' '/PrivateKeyEntry/{print $1; exit}' | xargs || true)
+              ALIAS_VAL="${DETECTED_ALIAS:-freshly}"
+            fi
+            KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
             keytool -list -keystore android/app/freshly-release.keystore -storepass "$KS_PASS" -alias "$ALIAS_VAL" > /dev/null
             cat <<EOF > android/keystore.properties
           storeFile=freshly-release.keystore
@@ -165,7 +196,14 @@ jobs:
           fi
           unzip -t "$APK_OUT" > /dev/null
           ls -lh "$APK_OUT"
-          keytool -printcert -jarfile "$APK_OUT" | grep -E "Owner:|SHA256:" || true
+          CERT_INFO=$(keytool -printcert -jarfile "$APK_OUT" | grep -E "Owner:|SHA256:" || true)
+          echo "$CERT_INFO"
+          echo "### APK Signing Info (v${RUN_NUM})" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Debug Keystore Cache Hit: \`${{ steps.debug_cache.outputs.cache-hit }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Release Signing Active: \`${USE_RELEASE_SIGNING}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$CERT_INFO" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Updatable APK Artifact
         uses: actions/upload-artifact@v4
