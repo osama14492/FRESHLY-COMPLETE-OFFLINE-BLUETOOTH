@@ -104,13 +104,16 @@ jobs:
           VERSION_CODE=\$((RUN_NUM + 100))
           sed -i -E "s/(versionCode[[:space:]]*=?[[:space:]]*)[0-9]+/\\1\${VERSION_CODE}/" "\$BUILD_GRADLE"
           sed -i -E "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]+\"/\\1\"\${VER_NAME}.\${VERSION_CODE}\"/" "\$BUILD_GRADLE"
-          if [ -n "\$KS_B64" ] && [ -n "\$KS_PASS" ] && [ -n "\$KS_ALIAS" ]; then
+          if [ -n "\$KS_B64" ] && [ -n "\$KS_PASS" ]; then
+            ALIAS_VAL="\${KS_ALIAS:-freshly}"
+            KEY_PASS_VAL="\${KEY_PASS:-\$KS_PASS}"
             printf '%s' "\$KS_B64" | tr -d '[:space:]' | base64 -d > android/app/freshly-release.keystore
+            keytool -list -keystore android/app/freshly-release.keystore -storepass "\$KS_PASS" -alias "\$ALIAS_VAL" > /dev/null
             cat <<EOF > android/keystore.properties
           storeFile=freshly-release.keystore
           storePassword=\${KS_PASS}
-          keyAlias=\${KS_ALIAS}
-          keyPassword=\${KEY_PASS:-\$KS_PASS}
+          keyAlias=\${ALIAS_VAL}
+          keyPassword=\${KEY_PASS_VAL}
           EOF
             node --input-type=commonjs -e '
               const fs = require("fs");
@@ -125,8 +128,10 @@ jobs:
               }
             '
             echo "USE_RELEASE_SIGNING=true" >> "\$GITHUB_ENV"
+            echo "✅ Release Keystore verified (alias: \${ALIAS_VAL}, versionCode: \${VERSION_CODE})" >> "\$GITHUB_STEP_SUMMARY"
           else
             echo "USE_RELEASE_SIGNING=false" >> "\$GITHUB_ENV"
+            echo "⚠️ Using DEBUG keystore fallback because FRESHLY_KEYSTORE_BASE64 / FRESHLY_KEYSTORE_PASSWORD secrets are not set." >> "\$GITHUB_STEP_SUMMARY"
           fi
       - name: Build APK
         env:
