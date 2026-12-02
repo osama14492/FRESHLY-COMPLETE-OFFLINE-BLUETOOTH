@@ -91,50 +91,20 @@ jobs:
             sed -i -E "s/versionName \"[^\"]+\"/versionName \"${VER_NAME}.${RUN_NUM}\"/" "$BUILD_GRADLE"
           fi
 
-      - name: Accept Android SDK licenses & Build Updatable APK
+      - name: Build Universal Installable APK
         env:
-          KEYSTORE_B64: ${{ secrets.FRESHLY_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.FRESHLY_KEYSTORE_PASS }}
-          KEY_ALIAS: ${{ secrets.FRESHLY_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.FRESHLY_KEY_PASS }}
           RUN_NUM: ${{ github.run_number }}
         run: |
-          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          fi
           cd android
           chmod +x gradlew
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > app/freshly-release.jks
-            # Inject signing config into build.gradle for release build
-            node --input-type=commonjs -e '
-              const fs = require("fs");
-              const bgPath = "app/build.gradle";
-              let content = fs.readFileSync(bgPath, "utf8");
-              if (!content.includes("freshly-release.jks")) {
-                content = content.replace(
-                  /buildTypes\s*\{/,
-                  "signingConfigs {\n        release {\n            storeFile file(\"freshly-release.jks\")\n            storePassword \"" + process.env.KEYSTORE_PASS + "\"\n            keyAlias \"" + (process.env.KEY_ALIAS || "freshly") + "\"\n            keyPassword \"" + process.env.KEY_PASS + "\"\n        }\n    }\n    buildTypes {"
-                );
-                content = content.replace(
-                  /release\s*\{/,
-                  "release {\n            signingConfig signingConfigs.release"
-                );
-                fs.writeFileSync(bgPath, content, "utf8");
-              }
-            '
-            ./gradlew assembleRelease --no-daemon
-            cp app/build/outputs/apk/release/app-release.apk "../FRESHLY-v${RUN_NUM}-release.apk"
-          else
-            ./gradlew assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v${RUN_NUM}-debug.apk"
-          fi
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v${RUN_NUM}-universal.apk"
 
       - name: Upload Updatable APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: FRESHLY-Android-APK-v${{ github.run_number }}
-          path: FRESHLY-v*.apk
+          path: FRESHLY-v*-universal.apk
           retention-days: 90
 
       - name: Publish Direct Download APK to GitHub Releases
@@ -142,9 +112,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_NUM: ${{ github.run_number }}
         run: |
-          APK_FILE=$(ls FRESHLY-v*.apk | head -n 1)
+          APK_FILE=$(ls FRESHLY-v*-universal.apk | head -n 1)
           gh release create "v1.0.${RUN_NUM}" "$APK_FILE" \
             --target "${{ github.sha }}" \
             --title "FRESHLY v1.0.${RUN_NUM}" \
-            --notes "Standalone updatable Android APK (versionCode ${RUN_NUM}). Install directly over previous version." \
+            --notes "Universal installable Android APK (versionCode ${RUN_NUM}). Install directly over previous version." \
             --latest || true
