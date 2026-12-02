@@ -49,12 +49,14 @@ jobs:
         with:
           path: ~/.android
           key: freshly-debug-keystore-v1
+          restore-keys: |
+            freshly-debug-keystore-
       - name: Build Web Bundle
         run: |
           npm install --legacy-peer-deps
           npm run build
           rm -rf dist/assets/aistudio
-      - name: Setup Capacitor & Icons
+      - name: Setup Capacitor, Deep Link & Native Icons
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/assets@^4.0.0
           if [ ! -d "android" ]; then
@@ -68,31 +70,89 @@ jobs:
           node -e "import('sharp').catch(()=>import('./node_modules/@capacitor/assets/node_modules/sharp/lib/index.js')).then(({default:s})=>s({create:{width:1024,height:1024,channels:4,background:'#042433'}}).png().toFile('assets/icon-background.png'))"
           npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D'
           npx cap sync android
-      - name: Increment Version
+          node --input-type=commonjs -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            if (!xml.includes("android:scheme=\\"freshly\\"")) {
+              const intent = "\\n            <intent-filter>\\n                <action android:name=\\"android.intent.action.VIEW\\" />\\n                <category android:name=\\"android.intent.category.DEFAULT\\" />\\n                <category android:name=\\"android.intent.category.BROWSABLE\\" />\\n                <data android:scheme=\\"freshly\\" android:host=\\"auth\\" />\\n            </intent-filter>";
+              xml = xml.replace("</activity>", intent + "\\n        </activity>");
+              fs.writeFileSync(manifestPath, xml, "utf8");
+            }
+            const baseStylesPath = "android/app/src/main/res/values/styles.xml";
+            if (fs.existsSync(baseStylesPath)) {
+              const baseStyles = fs.readFileSync(baseStylesPath, "utf8");
+              const patched = baseStyles.replace(
+                /<\\/style>/g,
+                "        <item name=\\"android:windowOptOutEdgeToEdgeEnforcement\\">true</item>\\n        <item name=\\"android:statusBarColor\\">#05384C</item>\\n        <item name=\\"android:navigationBarColor\\">#05384C</item>\\n    </style>"
+              );
+              const v35Dir = "android/app/src/main/res/values-v35";
+              fs.mkdirSync(v35Dir, { recursive: true });
+              fs.writeFileSync(v35Dir + "/styles.xml", patched, "utf8");
+            }
+          '
+      - name: Configure Signing & Monotonic Version
         env:
           RUN_NUM: \${{ github.run_number }}
           VER_NAME: \${{ github.event.inputs.version_name || '1.0' }}
+          KS_B64: \${{ secrets.FRESHLY_KEYSTORE_BASE64 }}
+          KS_PASS: \${{ secrets.FRESHLY_KEYSTORE_PASSWORD }}
+          KS_ALIAS: \${{ secrets.FRESHLY_KEY_ALIAS }}
+          KEY_PASS: \${{ secrets.FRESHLY_KEY_PASSWORD }}
         run: |
-          sed -i -E "s/versionCode [0-9]+/versionCode \${RUN_NUM}/" android/app/build.gradle
-          sed -i -E "s/versionName \"[^\"]+\"/versionName \"\${VER_NAME}.\${RUN_NUM}\"/" android/app/build.gradle
+          BUILD_GRADLE="android/app/build.gradle"
+          VERSION_CODE=\$((RUN_NUM + 100))
+          sed -i -E "s/versionCode [0-9]+/versionCode \${VERSION_CODE}/" "\$BUILD_GRADLE"
+          sed -i -E "s/versionName \"[^\"]+\"/versionName \"\${VER_NAME}.\${VERSION_CODE}\"/" "\$BUILD_GRADLE"
+          if [ -n "\$KS_B64" ] && [ -n "\$KS_PASS" ] && [ -n "\$KS_ALIAS" ]; then
+            echo "\$KS_B64" | base64 -d > android/app/freshly-release.keystore
+            cat <<EOF > android/keystore.properties
+          storeFile=freshly-release.keystore
+          storePassword=\${KS_PASS}
+          keyAlias=\${KS_ALIAS}
+          keyPassword=\${KEY_PASS:-\$KS_PASS}
+          EOF
+            node --input-type=commonjs -e '
+              const fs = require("fs");
+              const gp = "android/app/build.gradle";
+              let gradle = fs.readFileSync(gp, "utf8");
+              if (!gradle.includes("keystore.properties")) {
+                const header = "def keystorePropertiesFile = rootProject.file(\\"keystore.properties\\")\\ndef keystoreProperties = new Properties()\\nif (keystorePropertiesFile.exists()) {\\n    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\\n}\\n\\n";
+                gradle = gradle.replace(/\\bandroid\\s*\\{/, header + "android {");
+                gradle = gradle.replace(/buildTypes\\s*\\{/, "signingConfigs {\\n        release {\\n            storeFile file(keystoreProperties[\\"storeFile\\"])\\n            storePassword keystoreProperties[\\"storePassword\\"]\\n            keyAlias keystoreProperties[\\"keyAlias\\"]\\n            keyPassword keystoreProperties[\\"keyPassword\\"]\\n        }\\n    }\\n    buildTypes {");
+                gradle = gradle.replace(/(buildTypes\\s*\\{[\\s\\S]*?\\brelease\\s*\\{)/, "\$1\\n            signingConfig signingConfigs.release");
+                fs.writeFileSync(gp, gradle, "utf8");
+              }
+            '
+            echo "USE_RELEASE_SIGNING=true" >> "\$GITHUB_ENV"
+          else
+            echo "USE_RELEASE_SIGNING=false" >> "\$GITHUB_ENV"
+          fi
       - name: Build APK
         env:
           RUN_NUM: \${{ github.run_number }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v\${RUN_NUM}-debug.apk"
+          if [ "\$USE_RELEASE_SIGNING" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "../FRESHLY-v\${RUN_NUM}-release-universal.apk"
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v\${RUN_NUM}-debug-universal.apk"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: FRESHLY-Android-APK-v\${{ github.run_number }}
-          path: FRESHLY-v*.apk
+          path: FRESHLY-v*-universal.apk
       - name: Publish Release APK
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           RUN_NUM: \${{ github.run_number }}
         run: |
-          gh release create "v1.0.\${RUN_NUM}" "FRESHLY-v\${RUN_NUM}-debug.apk" --title "FRESHLY v1.0.\${RUN_NUM}" --latest || true
+          VERSION_CODE=\$((RUN_NUM + 100))
+          APK_FILE=\$(ls FRESHLY-v*-universal.apk | head -n 1)
+          gh release create "v1.0.\${VERSION_CODE}" "\$APK_FILE" --target "\${{ github.sha }}" --title "FRESHLY v1.0.\${VERSION_CODE}" --latest || true
 `;
 
 export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
@@ -108,6 +168,7 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
   const [priority, setPriority] = useState<'normal' | 'urgent'>('normal');
   const [sending, setSending] = useState(false);
   const [sentDone, setSentDone] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedWorkflow, setCopiedWorkflow] = useState(false);
 
@@ -115,6 +176,7 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
     e.preventDefault();
     if (!subject.trim() || !message.trim() || sending) return;
     setSending(true);
+    setSendError(null);
     try {
       await onSubmitTicket({
         subject: subject.trim(),
@@ -126,6 +188,12 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
       setMessage('');
       setSentDone(true);
       setTimeout(() => setSentDone(false), 3500);
+    } catch {
+      setSendError(
+        lang === 'ar'
+          ? 'تعذر إرسال التذكرة حالياً. تحقق من الاتصال بالإنترنت وأعد المحاولة.'
+          : 'Could not send ticket right now. Please check your connection and try again.'
+      );
     } finally {
       setSending(false);
     }
@@ -221,7 +289,7 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
               <button
                 type="submit"
                 disabled={sending}
-                className="min-h-[44px] px-5 rounded-xl bg-[#0B4F6C] text-white text-sm font-medium flex items-center gap-2 hover:bg-[#06283D] transition-colors cursor-pointer"
+                className="min-h-[44px] px-5 rounded-xl bg-[#0B4F6C] text-white text-sm font-medium flex items-center gap-2 hover:bg-[#06283D] transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Send className="w-4 h-4" />
                 <span>{t.submitTicket}</span>
@@ -233,6 +301,11 @@ export const SupportAndMobileView: React.FC<SupportAndMobileViewProps> = ({
                 </span>
               )}
             </div>
+            {sendError && (
+              <p className="text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                {sendError}
+              </p>
+            )}
           </form>
         </div>
 

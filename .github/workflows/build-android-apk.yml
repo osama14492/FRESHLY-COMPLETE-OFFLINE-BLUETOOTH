@@ -32,11 +32,13 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Cache Android Debug Keystore for Consistent In-Place Updates
+      - name: Cache Android Debug Keystore Fallback
         uses: actions/cache@v4
         with:
           path: ~/.android
           key: freshly-debug-keystore-v1
+          restore-keys: |
+            freshly-debug-keystore-
 
       - name: Install dependencies and build web bundle
         run: |
@@ -80,15 +82,49 @@ jobs:
             }
           '
 
-      - name: Set auto-incrementing versionCode and versionName for seamless updates
+      - name: Configure Signing Keystore and Monotonic versionCode
         env:
           RUN_NUM: ${{ github.run_number }}
           VER_NAME: ${{ github.event.inputs.version_name || '1.0' }}
+          KS_B64: ${{ secrets.FRESHLY_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.FRESHLY_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.FRESHLY_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.FRESHLY_KEY_PASSWORD }}
         run: |
           BUILD_GRADLE="android/app/build.gradle"
-          if [ -f "$BUILD_GRADLE" ]; then
-            sed -i -E "s/versionCode [0-9]+/versionCode ${RUN_NUM}/" "$BUILD_GRADLE"
-            sed -i -E "s/versionName \"[^\"]+\"/versionName \"${VER_NAME}.${RUN_NUM}\"/" "$BUILD_GRADLE"
+          VERSION_CODE=$((RUN_NUM + 100))
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/" "$BUILD_GRADLE"
+          sed -i -E "s/versionName \"[^\"]+\"/versionName \"${VER_NAME}.${VERSION_CODE}\"/" "$BUILD_GRADLE"
+
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ]; then
+            echo "$KS_B64" | base64 -d > android/app/freshly-release.keystore
+            cat <<EOF > android/keystore.properties
+          storeFile=freshly-release.keystore
+          storePassword=${KS_PASS}
+          keyAlias=${KS_ALIAS}
+          keyPassword=${KEY_PASS:-$KS_PASS}
+          EOF
+            node --input-type=commonjs -e '
+              const fs = require("fs");
+              const gp = "android/app/build.gradle";
+              let gradle = fs.readFileSync(gp, "utf8");
+              if (!gradle.includes("keystore.properties")) {
+                const header = "def keystorePropertiesFile = rootProject.file(\"keystore.properties\")\ndef keystoreProperties = new Properties()\nif (keystorePropertiesFile.exists()) {\n    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\n}\n\n";
+                gradle = gradle.replace(/\bandroid\s*\{/, header + "android {");
+                gradle = gradle.replace(
+                  /buildTypes\s*\{/,
+                  "signingConfigs {\n        release {\n            storeFile file(keystoreProperties[\"storeFile\"])\n            storePassword keystoreProperties[\"storePassword\"]\n            keyAlias keystoreProperties[\"keyAlias\"]\n            keyPassword keystoreProperties[\"keyPassword\"]\n        }\n    }\n    buildTypes {"
+                );
+                gradle = gradle.replace(
+                  /(buildTypes\s*\{[\s\S]*?\brelease\s*\{)/,
+                  "$1\n            signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(gp, gradle, "utf8");
+              }
+            '
+            echo "USE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          else
+            echo "USE_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
           fi
 
       - name: Build Universal Installable APK
@@ -97,8 +133,13 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v${RUN_NUM}-universal.apk"
+          if [ "$USE_RELEASE_SIGNING" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "../FRESHLY-v${RUN_NUM}-release-universal.apk"
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "../FRESHLY-v${RUN_NUM}-debug-universal.apk"
+          fi
 
       - name: Upload Updatable APK Artifact
         uses: actions/upload-artifact@v4
@@ -112,9 +153,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_NUM: ${{ github.run_number }}
         run: |
+          VERSION_CODE=$((RUN_NUM + 100))
           APK_FILE=$(ls FRESHLY-v*-universal.apk | head -n 1)
-          gh release create "v1.0.${RUN_NUM}" "$APK_FILE" \
+          gh release create "v1.0.${VERSION_CODE}" "$APK_FILE" \
             --target "${{ github.sha }}" \
-            --title "FRESHLY v1.0.${RUN_NUM}" \
-            --notes "Universal installable Android APK (versionCode ${RUN_NUM}). Install directly over previous version." \
+            --title "FRESHLY v1.0.${VERSION_CODE}" \
+            --notes "Universal installable Android APK (versionCode ${VERSION_CODE}, release_signed=${USE_RELEASE_SIGNING})." \
             --latest || true

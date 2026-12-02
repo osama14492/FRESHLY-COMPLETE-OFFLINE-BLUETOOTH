@@ -130,6 +130,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   const [cardLast4, setCardLast4] = useState('4242');
   const [promoInput, setPromoInput] = useState('');
   const [appliedDeal, setAppliedDeal] = useState<ExclusiveDeal | null>(null);
+  const [promoFeedback, setPromoFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [placing, setPlacing] = useState(false);
   const [roomErr, setRoomErr] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
@@ -274,10 +275,25 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
 
   const handleApplyPromo = () => {
     const code = promoInput.trim().toUpperCase();
-    if (!code) return;
+    if (!code) {
+      setPromoFeedback(null);
+      return;
+    }
     const match = deals.find((d) => d.active && d.promoCode.toUpperCase() === code);
     if (match) {
       setAppliedDeal(match);
+      setPromoFeedback({
+        ok: true,
+        text:
+          lang === 'ar'
+            ? `تم تطبيق خصم ${match.discountPercent}% (${match.promoCode})`
+            : `Applied ${match.discountPercent}% off (${match.promoCode})`,
+      });
+    } else {
+      setPromoFeedback({
+        ok: false,
+        text: lang === 'ar' ? 'كود الخصم غير صالح أو منتهي' : 'Invalid or inactive promo code',
+      });
     }
   };
 
@@ -1100,7 +1116,9 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
       {cartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/55">
           <div className="w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
-            <div className={`px-5 py-4 border-b ${theme.surfaceBorderClass} flex items-center justify-between ${theme.headerBgClass} text-white`}>
+            <div
+              className={`px-5 pb-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] border-b ${theme.surfaceBorderClass} flex items-center justify-between ${theme.headerBgClass} text-white`}
+            >
               <div className="flex items-center gap-2">
                 <ShoppingBag className={`w-4 h-4 ${theme.accentTextClass}`} />
                 <h3 className="text-base font-bold">
@@ -1117,7 +1135,10 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCheckout} className="flex-1 overflow-y-auto p-5 space-y-5">
+            <form
+              onSubmit={handleCheckout}
+              className="flex-1 overflow-y-auto p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] space-y-5"
+            >
               {cart.length === 0 ? (
                 <div className="py-12 text-center">
                   <Waves className="w-10 h-10 text-sky-300 mx-auto" />
@@ -1167,21 +1188,35 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   </div>
 
                   {/* Promo Code */}
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={promoInput}
-                      onChange={(e) => setPromoInput(e.target.value)}
-                      placeholder={t.promoPlaceholder}
-                      className="flex-1 min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs text-[#05384C] focus:outline-none focus:border-[#0284C7]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleApplyPromo}
-                      className="min-h-[42px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#05384C] hover:bg-sky-100 cursor-pointer"
-                    >
-                      {t.applyPromo}
-                    </button>
+                  <div className="space-y-1.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => {
+                          setPromoInput(e.target.value);
+                          if (promoFeedback) setPromoFeedback(null);
+                        }}
+                        placeholder={t.promoPlaceholder}
+                        className="flex-1 min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs text-[#05384C] focus:outline-none focus:border-[#0284C7]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyPromo}
+                        className="min-h-[42px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#05384C] hover:bg-sky-100 cursor-pointer"
+                      >
+                        {t.applyPromo}
+                      </button>
+                    </div>
+                    {promoFeedback && (
+                      <p
+                        className={`text-[11px] font-semibold px-1 ${
+                          promoFeedback.ok ? 'text-emerald-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {promoFeedback.text}
+                      </p>
+                    )}
                   </div>
 
                   {/* Required Room Number & Optional Guest Name & Notes */}
@@ -1343,8 +1378,8 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
 
       {/* Unified Menu QR Modal for Customer */}
       {qrModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className={`w-full max-w-sm bg-white rounded-3xl border-2 ${theme.menuHeaderBorderClass} shadow-2xl overflow-hidden text-center`}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
+          <div className={`w-full max-w-sm bg-white rounded-3xl border-2 ${theme.menuHeaderBorderClass} shadow-2xl overflow-hidden text-center my-auto max-h-[90dvh] overflow-y-auto`}>
             <div className={`px-5 py-4 border-b ${theme.surfaceBorderClass} flex items-center justify-between ${theme.headerBgClass} text-white`}>
               <div className="flex items-center gap-2 text-sm font-bold">
                 <QrCode className={`w-4 h-4 ${theme.accentTextClass}`} />

@@ -302,8 +302,9 @@ export default function App() {
     return registerNativeDeepLink(async (rawUrl) => {
       if (!rawUrl || !rawUrl.startsWith('freshly://auth')) return;
       try {
-        const [, queryOrHash = ''] = rawUrl.split(/[?#]/);
-        const qp = new URLSearchParams(queryOrHash.replace('#', '&'));
+        const delimIdx = rawUrl.search(/[?#]/);
+        const queryOrHash = delimIdx >= 0 ? rawUrl.slice(delimIdx + 1).replace(/#/g, '&') : '';
+        const qp = new URLSearchParams(queryOrHash);
         const idToken = qp.get('idToken');
         const accessToken = qp.get('accessToken');
         await closeSystemBrowser();
@@ -906,8 +907,24 @@ export default function App() {
   };
 
   const handleLookupOrder = async (idOrNumber: string) => {
-    const clean = idOrNumber.trim();
+    const clean = idOrNumber.trim().replace(/^#/, '');
     if (!clean) return;
+    const normalizedUpper = clean.toUpperCase();
+    const localFirst = orders.find(
+      (o) =>
+        o.id.toUpperCase() === normalizedUpper ||
+        o.orderNumber.toUpperCase() === normalizedUpper
+    );
+    if (localFirst) {
+      setActiveOrder(localFirst);
+      setActiveOrderId(localFirst.id);
+      safeSetStorage('bluewave_last_order_id', localFirst.id);
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(clean)) {
+      showToast(lang === 'ar' ? 'رقم الطلب غير صحيح أو غير موجود' : 'Order ID not found');
+      return;
+    }
     try {
       const snap = await getDoc(doc(db, 'orders', clean));
       if (snap.exists()) {
@@ -916,15 +933,14 @@ export default function App() {
         safeSetStorage('bluewave_last_order_id', snap.id);
         return;
       }
-      const localMatch = orders.find((o) => o.orderNumber === clean || o.id === clean);
-      if (localMatch) {
-        setActiveOrder(localMatch);
-        setActiveOrderId(localMatch.id);
-      } else {
-        showToast('Order ID not found');
-      }
+      showToast(lang === 'ar' ? 'لم يتم العثور على الطلب' : 'Order ID not found');
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `orders/${clean}`);
+      console.warn('Order lookup fallback:', err instanceof Error ? err.message : String(err));
+      showToast(
+        lang === 'ar'
+          ? 'تعذر البحث برقم الفاتورة القصير (#FR-) بدون تسجيل دخول، استخدم معرف التتبع أو امسح QR الفاتورة.'
+          : 'Order not found. Use the full tracking ID or scan the receipt QR.'
+      );
     }
   };
 
@@ -1165,11 +1181,18 @@ export default function App() {
     }
 
     try {
-      await updateDoc(doc(db, 'orders', order.id), {
+      const updatePayload: {
+        status: OrderStatus;
+        updatedAt: ReturnType<typeof serverTimestamp>;
+        paymentStatus?: CafeOrder['paymentStatus'];
+      } = {
         status,
-        paymentStatus: nextPaymentStatus,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (paymentStatus && paymentStatus !== order.paymentStatus) {
+        updatePayload.paymentStatus = paymentStatus;
+      }
+      await updateDoc(doc(db, 'orders', order.id), updatePayload);
       await recordAuditLog(
         'ORDER_STATUS',
         'order',
@@ -1177,19 +1200,24 @@ export default function App() {
         `#${order.orderNumber} -> ${status} (${nextPaymentStatus})`
       );
 
-      // Smart inventory auto-deduction when moving into preparing
+      // Smart inventory auto-deduction when moving into preparing (accumulated per inventoryId)
       if (order.status === 'pending' && status === 'preparing') {
+        const deductionByInvId: Record<string, number> = {};
         for (const line of order.items) {
           const menuItem = items.find((m) => m.id === line.itemId);
           if (menuItem?.inventoryId) {
-            const invItem = inventory.find((iv) => iv.id === menuItem.inventoryId);
-            if (invItem) {
-              const nextQty = Math.max(0, invItem.quantity - line.qty);
-              await updateDoc(doc(db, 'inventory', invItem.id), {
-                quantity: nextQty,
-                updatedAt: serverTimestamp(),
-              });
-            }
+            deductionByInvId[menuItem.inventoryId] =
+              (deductionByInvId[menuItem.inventoryId] || 0) + (Number(line.qty) || 0);
+          }
+        }
+        for (const [invId, totalDeduct] of Object.entries(deductionByInvId)) {
+          const invItem = inventory.find((iv) => iv.id === invId);
+          if (invItem && totalDeduct > 0) {
+            const nextQty = Math.max(0, Number(invItem.quantity) - totalDeduct);
+            await updateDoc(doc(db, 'inventory', invItem.id), {
+              quantity: nextQty,
+              updatedAt: serverTimestamp(),
+            });
           }
         }
       }
@@ -1861,34 +1889,149 @@ export default function App() {
   const handleRestoreBackup = async (backup: CloudBackup) => {
     const snap = backup.snapshot as {
       settings?: CafeSettings;
+      categories?: MenuCategory[];
       items?: MenuItem[];
       inventory?: InventoryItem[];
+      deals?: ExclusiveDeal[];
     };
     if (isDemoMode && !isStaff) {
       if (snap.settings) setSettings(snap.settings);
+      if (snap.categories) setCategories(snap.categories);
       if (snap.items) setItems(snap.items);
       if (snap.inventory) setInventory(snap.inventory);
+      if (snap.deals) setDeals(snap.deals);
       showToast('Snapshot restored locally');
       return;
     }
     try {
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
       if (snap.settings) {
-        await setDoc(doc(db, 'cafe_settings', 'storefront'), {
-          ...snap.settings,
-          updatedAt: serverTimestamp(),
-        });
+        const s = snap.settings;
+        ops.push((batch) =>
+          batch.set(doc(db, 'cafe_settings', 'storefront'), {
+            cafeName: (s.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
+            tagline: (s.tagline || '').slice(0, 160),
+            logoPalette: s.logoPalette || 'aegean',
+            appTheme: s.appTheme || 'coastal_gold',
+            defaultCurrency: s.defaultCurrency || 'EGP',
+            rateEgpPerUsd: Math.max(0.01, Number(s.rateEgpPerUsd) || 50),
+            rateEurPerUsd: Math.max(0.01, Number(s.rateEurPerUsd) || 0.9259),
+            taxPercent: Math.min(50, Math.max(0, Number(s.taxPercent) || 0)),
+            serviceFeePercent: Math.min(50, Math.max(0, Number(s.serviceFeePercent) || 0)),
+            tableCount: Math.min(200, Math.max(1, Number(s.tableCount) || 20)),
+            thermalWidth: s.thermalWidth || '80mm',
+            receiptFooter: (s.receiptFooter || '').slice(0, 200),
+            soundAlertsEnabled: Boolean(s.soundAlertsEnabled),
+            logoUrl: typeof s.logoUrl === 'string' ? s.logoUrl.slice(0, 350000) : '',
+            todaysOffersTitle: typeof s.todaysOffersTitle === 'string' ? s.todaysOffersTitle.slice(0, 100) : '',
+            todaysOffersSubtitle: typeof s.todaysOffersSubtitle === 'string' ? s.todaysOffersSubtitle.slice(0, 160) : '',
+            qrLogoUrl: typeof s.qrLogoUrl === 'string' ? s.qrLogoUrl.slice(0, 350000) : '',
+            qrTitle: typeof s.qrTitle === 'string' ? s.qrTitle.slice(0, 80) : '',
+            qrSubtitle: typeof s.qrSubtitle === 'string' ? s.qrSubtitle.slice(0, 160) : '',
+            qrHeadline: typeof s.qrHeadline === 'string' ? s.qrHeadline.slice(0, 100) : '',
+            qrFooterText: typeof s.qrFooterText === 'string' ? s.qrFooterText.slice(0, 160) : '',
+            updatedAt: serverTimestamp(),
+          })
+        );
       }
+
+      if (snap.categories) {
+        for (const cat of snap.categories) {
+          if (!cat?.id) continue;
+          ops.push((batch) =>
+            batch.set(doc(db, 'menu_categories', cat.id), {
+              slug: (cat.slug || cat.id).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64),
+              iconName: (cat.iconName || 'Coffee').slice(0, 40),
+              sortOrder: Math.min(1000, Math.max(0, Number(cat.sortOrder) || 0)),
+              nameAr: (cat.nameAr || cat.nameEn || 'قسم').slice(0, 80),
+              nameEn: (cat.nameEn || cat.nameAr || 'Section').slice(0, 80),
+              nameFr: (cat.nameFr || cat.nameEn || cat.nameAr || 'Section').slice(0, 80),
+              nameDe: (cat.nameDe || cat.nameEn || cat.nameAr || 'Bereich').slice(0, 80),
+              nameRu: (cat.nameRu || cat.nameEn || cat.nameAr || 'Раздел').slice(0, 80),
+              imageUrl: (cat.imageUrl || '').slice(0, 350000),
+            })
+          );
+        }
+      }
+
       if (snap.items) {
         for (const it of snap.items) {
-          const { id, ...rest } = it;
-          await setDoc(doc(db, 'menu_items', id), { ...rest, updatedAt: serverTimestamp() });
+          if (!it?.id) continue;
+          ops.push((batch) =>
+            batch.set(doc(db, 'menu_items', it.id), {
+              categoryId: it.categoryId || 'iced-coffee',
+              priceUsd: Math.max(0, Number(it.priceUsd) || 0),
+              priceEgp: Math.max(0, Number(it.priceEgp) || 0),
+              priceEur: Math.max(0, Number(it.priceEur) || 0),
+              imageUrl: (it.imageUrl || '/freshly-images/ic_classic.webp').slice(0, 350000),
+              available: Boolean(it.available),
+              featured: Boolean(it.featured),
+              prepMinutes: Math.min(180, Math.max(1, Number(it.prepMinutes) || 5)),
+              calories: Math.min(5000, Math.max(0, Number(it.calories) || 0)),
+              inventoryId: (it.inventoryId || '').slice(0, 64),
+              nameAr: (it.nameAr || it.nameEn || 'Drink').slice(0, 100),
+              nameEn: (it.nameEn || it.nameAr || 'Drink').slice(0, 100),
+              nameFr: (it.nameFr || it.nameEn || it.nameAr || 'Boisson').slice(0, 100),
+              nameDe: (it.nameDe || it.nameEn || it.nameAr || 'Getränk').slice(0, 100),
+              nameRu: (it.nameRu || it.nameEn || it.nameAr || 'Напиток').slice(0, 100),
+              descAr: (it.descAr || '').slice(0, 300),
+              descEn: (it.descEn || '').slice(0, 300),
+              descFr: (it.descFr || '').slice(0, 300),
+              descDe: (it.descDe || '').slice(0, 300),
+              descRu: (it.descRu || '').slice(0, 300),
+              updatedAt: serverTimestamp(),
+            })
+          );
         }
       }
+
       if (snap.inventory) {
         for (const iv of snap.inventory) {
-          const { id, ...rest } = iv;
-          await setDoc(doc(db, 'inventory', id), { ...rest, updatedAt: serverTimestamp() });
+          if (!iv?.id) continue;
+          ops.push((batch) =>
+            batch.set(doc(db, 'inventory', iv.id), {
+              sku: (iv.sku || 'SKU').slice(0, 40),
+              nameAr: (iv.nameAr || iv.nameEn || 'Item').slice(0, 80),
+              nameEn: (iv.nameEn || iv.nameAr || 'Item').slice(0, 80),
+              unit: (iv.unit || 'unit').slice(0, 20),
+              quantity: Math.max(0, Number(iv.quantity) || 0),
+              minThreshold: Math.max(0, Number(iv.minThreshold) || 0),
+              costPerUnitUsd: Math.max(0, Number(iv.costPerUnitUsd) || 0),
+              supplier: (iv.supplier || '').slice(0, 80),
+              updatedAt: serverTimestamp(),
+            })
+          );
         }
+      }
+
+      if (snap.deals) {
+        for (const d of snap.deals) {
+          if (!d?.id) continue;
+          ops.push((batch) =>
+            batch.set(doc(db, 'deals', d.id), {
+              titleAr: (d.titleAr || d.titleEn || 'عرض خاص').slice(0, 100),
+              titleEn: (d.titleEn || d.titleAr || 'Special Deal').slice(0, 100),
+              titleFr: (d.titleFr || d.titleEn || d.titleAr || 'Offre spéciale').slice(0, 100),
+              titleDe: (d.titleDe || d.titleEn || d.titleAr || 'Sonderangebot').slice(0, 100),
+              titleRu: (d.titleRu || d.titleEn || d.titleAr || 'Спецпредложение').slice(0, 100),
+              messageAr: (d.messageAr || d.titleAr || 'عرض خاص').slice(0, 240),
+              messageEn: (d.messageEn || d.titleEn || 'Special Deal').slice(0, 240),
+              discountPercent: Math.min(90, Math.max(1, Number(d.discountPercent) || 10)),
+              promoCode: (d.promoCode || 'FRESHLY').slice(0, 24),
+              active: Boolean(d.active),
+              ...(d.validDate ? { validDate: d.validDate.slice(0, 30) } : {}),
+              createdAt: serverTimestamp(),
+            })
+          );
+        }
+      }
+
+      for (let i = 0; i < ops.length; i += 400) {
+        const chunk = ops.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((addOp) => addOp(batch));
+        await batch.commit();
       }
       await recordAuditLog('BACKUP_RESTORE', 'backup', backup.id, `Restored snapshot: ${backup.label}`);
       showToast('Cloud backup restored');

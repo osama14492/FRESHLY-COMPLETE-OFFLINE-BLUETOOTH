@@ -1727,14 +1727,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               {t.tabMenu} ({items.length})
             </h3>
             <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
-              <div className="relative min-w-[180px]">
+              <div className="relative flex-1 min-w-[160px] sm:flex-initial sm:min-w-[180px]">
                 <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
                 <input
                   type="search"
                   value={menuSearch}
                   onChange={(e) => setMenuSearch(e.target.value)}
                   placeholder={t.searchPlaceholder}
-                  className="min-h-[40px] ps-9 pe-3 rounded-xl border border-sky-200 bg-white text-xs"
+                  className="w-full min-h-[40px] ps-9 pe-3 rounded-xl border border-sky-200 bg-white text-xs"
                 />
               </div>
               <select
@@ -4166,24 +4166,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               />
               <input
                 type="text"
-                required
-                placeholder="Nom Français"
+                placeholder="Nom Français (optional)"
                 value={editingItem.nameFr}
                 onChange={(e) => setEditingItem({ ...editingItem, nameFr: e.target.value })}
                 className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
               />
               <input
                 type="text"
-                required
-                placeholder="Deutscher Name"
+                placeholder="Deutscher Name (optional)"
                 value={editingItem.nameDe}
                 onChange={(e) => setEditingItem({ ...editingItem, nameDe: e.target.value })}
                 className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs"
               />
               <input
                 type="text"
-                required
-                placeholder="Название (RU)"
+                placeholder="Название (RU - optional)"
                 value={editingItem.nameRu}
                 onChange={(e) => setEditingItem({ ...editingItem, nameRu: e.target.value })}
                 className="min-h-[40px] px-3 rounded-xl border border-sky-200 text-xs sm:col-span-2"
@@ -4240,7 +4237,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       {/* QUICK PRICE EDITOR MODAL */}
       {quickPriceItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -4252,7 +4249,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 setSavingItem(false);
               }
             }}
-            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-sky-100 pb-3">
               <div>
@@ -4523,7 +4520,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     max={99}
                     value={line.qty}
                     onChange={(e) => {
-                      const nextQty = Math.max(1, Number(e.target.value) || 1);
+                      const nextQty = Math.min(99, Math.max(1, Number(e.target.value) || 1));
                       const nextItems = editingOrder.items.map((x, i) =>
                         i === idx ? { ...x, qty: nextQty } : x
                       );
@@ -4671,7 +4668,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 setSavingExpense(false);
               }
             }}
-            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-sky-100 pb-3">
               <h3 className="text-base font-bold text-[#06283D]">
@@ -4823,7 +4820,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 setSavingInv(false);
               }
             }}
-            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-sky-100 pb-3">
               <h3 className="text-base font-bold text-[#06283D]">{t.editInventoryItem}</h3>
@@ -4958,7 +4955,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 setSavingCustody(false);
               }
             }}
-            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-sky-100 pb-3">
               <h3 className="text-base font-bold text-[#06283D]">
@@ -5158,7 +5155,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 setSavingCategory(false);
               }
             }}
-            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-sky-100 pb-3">
               <h3 className="text-base font-bold text-[#06283D]">
@@ -5298,7 +5295,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 setSavingDeal(false);
               }
             }}
-            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-white rounded-3xl border border-sky-100 shadow-2xl p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-sky-100 pb-3">
               <h3 className="text-base font-bold text-[#06283D]">{t.editDealBtn}</h3>

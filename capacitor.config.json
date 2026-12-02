@@ -2,7 +2,6 @@
   "appId": "com.freshly.beveridge",
   "appName": "FRESHLY",
   "webDir": "dist",
-  "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https"
   },

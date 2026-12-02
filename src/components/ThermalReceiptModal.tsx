@@ -61,8 +61,8 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="w-full max-w-md bg-white rounded-2xl border border-sky-100 shadow-2xl overflow-hidden">
-        <div className="no-print flex items-center justify-between px-5 py-4 border-b border-sky-100 bg-[#F4FAFC]">
+      <div className="w-full max-w-md bg-white rounded-2xl border border-sky-100 shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+        <div className="no-print shrink-0 flex items-center justify-between px-5 py-4 border-b border-sky-100 bg-[#F4FAFC]">
           <div className="flex items-center gap-2.5">
             <Printer className="w-4 h-4 text-[#0B4F6C]" />
             <h3 className="text-sm font-semibold text-[#06283D]">
@@ -78,7 +78,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 max-h-[65vh] overflow-y-auto flex justify-center bg-slate-50">
+        <div className="p-5 flex-1 min-h-0 overflow-y-auto flex justify-center bg-slate-50">
           <div
             id="thermal-receipt-print-area"
             className="bg-white text-slate-900 border border-dashed border-slate-300 rounded-lg p-5 shadow-xs font-mono-tabular text-xs leading-relaxed"
