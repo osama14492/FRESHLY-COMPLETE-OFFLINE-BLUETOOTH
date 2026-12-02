@@ -42,7 +42,9 @@ self.addEventListener('message', (event) => {
         badge: '/pwa-192x192.png',
         tag: tag || 'freshly-order',
         renotify: true,
-        vibrate: [200, 100, 200],
+        requireInteraction: true,
+        silent: false,
+        vibrate: [240, 100, 240, 100, 300],
         data: { url: url || '/' },
       })
     );

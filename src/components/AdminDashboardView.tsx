@@ -44,6 +44,7 @@ import {
   TrendingUp,
   Upload,
   UserPlus,
+  Volume2,
   Wallet,
   Wifi,
   X,
@@ -64,6 +65,7 @@ import {
   LogoPalette,
   MenuCategory,
   MenuItem,
+  OrderAlertTone,
   OrderItem,
   OrderStatus,
   PaymentMethod,
@@ -79,7 +81,14 @@ import { TRANSLATIONS } from '../i18n/translations';
 import { convertAmount, formatMoney, getAllCurrencyEquivalents } from '../utils/currency';
 import { CoastalLogo, LOGO_PALETTES } from './CoastalLogo';
 import { getCategoryName, getDealTitle, getItemName } from './LocalizedHelper';
-import { playOrderAlertChime } from '../utils/audioAndAlerts';
+import {
+  ORDER_ALERT_TONES,
+  playOrderAlertChime,
+  previewOrderAlertTone,
+  requestBackgroundNotificationPermission,
+  setActiveOrderAlertTone,
+  showBackgroundNotification,
+} from '../utils/audioAndAlerts';
 import { CATEGORY_THUMBNAILS, ORIGINAL_QR_IMAGE_PATH, ORIGINAL_QR_URL } from '../data/seedData';
 import { PosCashierPanel } from './PosCashierPanel';
 import {
@@ -88,7 +97,12 @@ import {
   resolveEffectivePermissions,
 } from '../utils/permissions';
 import { APP_THEMES, getAppTheme, getThemeDisplayName } from '../constants/themes';
-import { getPublicAppOrigin, isCapacitorNative } from '../utils/capacitorBridge';
+import {
+  ensureNativeNotificationChannel,
+  getPublicAppOrigin,
+  isCapacitorNative,
+  startNativeBackgroundMonitor,
+} from '../utils/capacitorBridge';
 import { preloadGoogleGsi } from '../lib/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -143,7 +157,7 @@ jobs:
 
       - name: Initialize Capacitor Android project, Plugins, Deep Link & Native Icons
         run: |
-          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/local-notifications@^7.0.0
+          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/local-notifications@^7.0.0 @capawesome-team/capacitor-android-foreground-service@^7.0.0
           npm install --save-dev --legacy-peer-deps @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/assets@^4.0.0
           if [ ! -d "android" ]; then
             npx cap add android
@@ -158,16 +172,82 @@ jobs:
           npx cap sync android
           node --input-type=commonjs -e '
             const fs = require("fs");
+            const path = require("path");
             const pluginsJsonPath = "android/app/src/main/assets/capacitor.plugins.json";
             if (!fs.existsSync(pluginsJsonPath)) {
               throw new Error("Missing capacitor.plugins.json after cap sync android");
             }
             const pluginsJson = fs.readFileSync(pluginsJsonPath, "utf8");
-            for (const reqPlugin of ["@capacitor/app", "@capacitor/browser", "@capacitor/status-bar", "@capacitor/local-notifications"]) {
+            for (const reqPlugin of [
+              "@capacitor/app",
+              "@capacitor/browser",
+              "@capacitor/status-bar",
+              "@capacitor/local-notifications",
+              "@capawesome-team/capacitor-android-foreground-service"
+            ]) {
               if (!pluginsJson.includes(reqPlugin)) {
                 throw new Error("Capacitor plugin missing from Android sync: " + reqPlugin + " -> " + pluginsJson);
               }
             }
+
+            // Notification smallIcon in res/drawable (required by LocalNotifications & ForegroundService)
+            const drawableDir = "android/app/src/main/res/drawable";
+            fs.mkdirSync(drawableDir, { recursive: true });
+            fs.copyFileSync("public/pwa-192x192.png", path.join(drawableDir, "ic_stat_freshly.png"));
+
+            // Generate 5 native PCM WAV order alert ringtones in res/raw
+            const rawDir = "android/app/src/main/res/raw";
+            fs.mkdirSync(rawDir, { recursive: true });
+            const sr = 22050;
+            const tones = [
+              { id: "maritime_bell", notes: [587.33, 783.99, 1046.5], step: 0.14, dur: 0.48, wave: "sine", amp: 0.42 },
+              { id: "classic_ding", notes: [1174.66, 1567.98, 1174.66], step: 0.16, dur: 0.44, wave: "triangle", amp: 0.45 },
+              { id: "chime_triple", notes: [523.25, 659.25, 783.99, 1046.5], step: 0.11, dur: 0.42, wave: "sine", amp: 0.40 },
+              { id: "urgent_alarm", notes: [880, 1174.66, 880, 1174.66, 1318.51], step: 0.12, dur: 0.30, wave: "square", amp: 0.28 },
+              { id: "soft_chime", notes: [440, 554.37, 659.25, 880], step: 0.15, dur: 0.50, wave: "sine", amp: 0.36 }
+            ];
+            for (const t of tones) {
+              const totalSec = (t.notes.length - 1) * t.step + t.dur + 0.05;
+              const numSamples = Math.ceil(totalSec * sr);
+              const mix = new Float32Array(numSamples);
+              t.notes.forEach((freq, idx) => {
+                const startSample = Math.floor(idx * t.step * sr);
+                const lenSamples = Math.floor(t.dur * sr);
+                for (let n = 0; n < lenSamples && startSample + n < numSamples; n++) {
+                  const tm = n / sr;
+                  const env = Math.min(1, tm / 0.015) * Math.exp(-5.0 * (tm / t.dur));
+                  const phase = 2 * Math.PI * freq * tm;
+                  let osc = Math.sin(phase);
+                  if (t.wave === "triangle") {
+                    osc = (2 / Math.PI) * Math.asin(Math.sin(phase));
+                  } else if (t.wave === "square") {
+                    osc = Math.sin(phase) >= 0 ? 1 : -1;
+                  }
+                  mix[startSample + n] += osc * env * t.amp;
+                }
+              });
+              const dataBytes = numSamples * 2;
+              const buf = Buffer.alloc(44 + dataBytes);
+              buf.write("RIFF", 0);
+              buf.writeUInt32LE(36 + dataBytes, 4);
+              buf.write("WAVE", 8);
+              buf.write("fmt ", 12);
+              buf.writeUInt32LE(16, 16);
+              buf.writeUInt16LE(1, 20);
+              buf.writeUInt16LE(1, 22);
+              buf.writeUInt32LE(sr, 24);
+              buf.writeUInt32LE(sr * 2, 28);
+              buf.writeUInt16LE(2, 32);
+              buf.writeUInt16LE(16, 34);
+              buf.write("data", 36);
+              buf.writeUInt32LE(dataBytes, 40);
+              for (let i = 0; i < numSamples; i++) {
+                const clamped = Math.max(-1, Math.min(1, mix[i]));
+                buf.writeInt16LE(Math.round(clamped * 32767), 44 + i * 2);
+              }
+              fs.writeFileSync(path.join(rawDir, t.id + ".wav"), buf);
+            }
+
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(manifestPath, "utf8");
             if (xml.includes("android:launchMode=\\"")) {
@@ -179,11 +259,19 @@ jobs:
               const intent = "\\n            <intent-filter>\\n                <action android:name=\\"android.intent.action.VIEW\\" />\\n                <category android:name=\\"android.intent.category.DEFAULT\\" />\\n                <category android:name=\\"android.intent.category.BROWSABLE\\" />\\n                <data android:scheme=\\"freshly\\" android:host=\\"auth\\" />\\n            </intent-filter>";
               xml = xml.replace("</activity>", intent + "\\n        </activity>");
             }
+            if (!xml.includes("io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService")) {
+              const fgServiceXml = "\\n        <receiver android:name=\\"io.capawesome.capacitorjs.plugins.foregroundservice.NotificationActionBroadcastReceiver\\" android:exported=\\"false\\" />\\n        <service android:name=\\"io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService\\" android:exported=\\"false\\" android:foregroundServiceType=\\"dataSync\\" />";
+              xml = xml.replace("</application>", fgServiceXml + "\\n    </application>");
+            }
             const extraManifestEntries = [
               ["android.permission.ACCESS_NETWORK_STATE", "    <uses-permission android:name=\\"android.permission.ACCESS_NETWORK_STATE\\" />"],
               ["android.permission.ACCESS_WIFI_STATE", "    <uses-permission android:name=\\"android.permission.ACCESS_WIFI_STATE\\" />"],
               ["android.permission.POST_NOTIFICATIONS", "    <uses-permission android:name=\\"android.permission.POST_NOTIFICATIONS\\" />"],
               ["android.permission.VIBRATE", "    <uses-permission android:name=\\"android.permission.VIBRATE\\" />"],
+              ["android.permission.WAKE_LOCK", "    <uses-permission android:name=\\"android.permission.WAKE_LOCK\\" />"],
+              ["android.permission.FOREGROUND_SERVICE\\"", "    <uses-permission android:name=\\"android.permission.FOREGROUND_SERVICE\\" />"],
+              ["android.permission.FOREGROUND_SERVICE_DATA_SYNC", "    <uses-permission android:name=\\"android.permission.FOREGROUND_SERVICE_DATA_SYNC\\" />"],
+              ["android.permission.RECEIVE_BOOT_COMPLETED", "    <uses-permission android:name=\\"android.permission.RECEIVE_BOOT_COMPLETED\\" />"],
               ["android.permission.CAMERA", "    <uses-permission android:name=\\"android.permission.CAMERA\\" />"],
               ["android.permission.READ_MEDIA_IMAGES", "    <uses-permission android:name=\\"android.permission.READ_MEDIA_IMAGES\\" />"],
               ["android.permission.READ_EXTERNAL_STORAGE", "    <uses-permission android:name=\\"android.permission.READ_EXTERNAL_STORAGE\\" android:maxSdkVersion=\\"32\\" />"],
@@ -671,6 +759,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [settingsSavedMsg, setSettingsSavedMsg] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedWorkflow, setCopiedWorkflow] = useState(false);
+  const [notifTestResult, setNotifTestResult] = useState<string | null>(null);
   const activeTheme = useMemo(() => getAppTheme(settingsDraft.appTheme || settings.appTheme), [settingsDraft.appTheme, settings.appTheme]);
 
   const handleDownloadApkBundle = () => {
@@ -3617,6 +3706,165 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 text-xs"
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* Order Alert Ringtone & Background Monitor Settings */}
+            <div className="p-5 rounded-2xl bg-[#F4FAFC] border border-sky-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-bold text-[#06283D] flex items-center gap-2">
+                    <BellRing className="w-4 h-4 text-[#0284C7]" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'تنبيهات الطلبات وتغيير نغمة الرنين'
+                        : 'Order Alerts & Custom Ringtone'}
+                    </span>
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {lang === 'ar'
+                      ? 'اختر نغمة التنبيه للطلبات الجديدة وجرّبها مباشرة. تعمل في التطبيق وإشعارات الأندرويد.'
+                      : 'Choose and preview the incoming order alert ringtone for both in-app and Android notifications.'}
+                  </p>
+                </div>
+
+                <label className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white border border-sky-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settingsDraft.soundAlertsEnabled)}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        soundAlertsEnabled: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-[#0284C7]"
+                  />
+                  <span className="text-xs font-bold text-[#06283D]">
+                    {lang === 'ar' ? 'تفعيل صوت تنبيه الطلبات' : 'Enable Order Sound Alerts'}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {ORDER_ALERT_TONES.map((tone) => {
+                  const activeTone: OrderAlertTone =
+                    (settingsDraft.orderAlertTone as OrderAlertTone) || 'maritime_bell';
+                  const isSelected = activeTone === tone.id;
+                  return (
+                    <div
+                      key={tone.id}
+                      onClick={() => {
+                        setSettingsDraft({ ...settingsDraft, orderAlertTone: tone.id });
+                        setActiveOrderAlertTone(tone.id);
+                        previewOrderAlertTone(tone.id);
+                      }}
+                      className={`p-3.5 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                        isSelected
+                          ? 'border-[#0284C7] bg-white ring-2 ring-[#0284C7]/25 shadow-sm'
+                          : 'border-sky-100 bg-white/85 hover:border-sky-300'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-[#06283D]">
+                            {lang === 'ar' ? tone.labelAr : tone.labelEn}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {lang === 'ar' ? tone.descAr : tone.descEn}
+                          </div>
+                        </div>
+                        {isSelected && <CheckCircle2 className="w-4 h-4 text-[#0284C7] shrink-0" />}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-sky-50">
+                        <span className="text-[10px] font-semibold text-slate-500">
+                          {isSelected
+                            ? lang === 'ar'
+                              ? 'النغمة المختارة'
+                              : 'Active Ringtone'
+                            : lang === 'ar'
+                            ? 'اضغط للاختيار'
+                            : 'Tap to select'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            previewOrderAlertTone(tone.id);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0B4F6C] text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>{lang === 'ar' ? 'تجربة' : 'Preview'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-white border border-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 text-xs text-slate-600">
+                  <div className="font-bold text-[#06283D]">
+                    {lang === 'ar'
+                      ? 'تشغيل الإشعارات في الخلفية وقفل الشاشة'
+                      : 'Background & Lock-Screen Order Monitoring'}
+                  </div>
+                  <p className="text-[11px] leading-relaxed">
+                    {lang === 'ar'
+                      ? 'عند تفعيل الإشعارات، يعمل التطبيق كمراقب حي في الخلفية عند تصغيره أو قفل الشاشة. لإبقائه شغالاً دائماً على أندرويد: افتح معلومات التطبيق > البطارية > اختر "بلا قيود" (Unrestricted) وتجنب إغلاقه بالسحب الكامل.'
+                      : 'Keeps live order alerts running while minimized or screen-locked via Foreground Service. For best reliability on Android, set Battery usage to Unrestricted and keep the app minimized rather than swiped away.'}
+                  </p>
+                  {notifTestResult && (
+                    <div className="text-[11px] font-semibold text-[#0284C7] pt-0.5">
+                      {notifTestResult}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const selectedTone = settingsDraft.orderAlertTone || 'maritime_bell';
+                    setActiveOrderAlertTone(selectedTone);
+                    previewOrderAlertTone(selectedTone);
+                    const perm = await requestBackgroundNotificationPermission();
+                    if (perm === 'granted') {
+                      if (isCapacitorNative()) {
+                        await ensureNativeNotificationChannel(selectedTone);
+                        await startNativeBackgroundMonitor(lang);
+                      }
+                      await showBackgroundNotification(
+                        `${settingsDraft.cafeName} · ${lang === 'ar' ? 'اختبار تنبيه الطلب' : 'Order Alert Test'}`,
+                        lang === 'ar'
+                          ? 'النغمة والإشعارات جاهزة للعمل في الخلفية'
+                          : 'Selected ringtone & background alerts are active',
+                        `test-alert-${Date.now()}`,
+                        '/',
+                        selectedTone
+                      );
+                      setNotifTestResult(
+                        lang === 'ar'
+                          ? 'تم إرسال إشعار تجريبي وتفعيل المراقبة في الخلفية بنجاح.'
+                          : 'Test notification dispatched & background monitor started.'
+                      );
+                    } else {
+                      setNotifTestResult(
+                        lang === 'ar'
+                          ? 'يرجى السماح بإذن الإشعارات من إعدادات الهاتف للتطبيق.'
+                          : 'Please enable notification permission in phone App Info settings.'
+                      );
+                    }
+                    setTimeout(() => setNotifTestResult(null), 5000);
+                  }}
+                  className="shrink-0 min-h-[40px] px-4 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'ar' ? 'تجربة إشعار الخلفية الآن' : 'Test Background Alert Now'}
+                  </span>
+                </button>
               </div>
             </div>
 

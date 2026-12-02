@@ -1,3 +1,5 @@
+import { OrderAlertTone } from '../types/cafe';
+
 type CapacitorListenerHandle = {
   remove?: () => Promise<void> | void;
 };
@@ -33,7 +35,10 @@ interface CapacitorWindow {
           name: string;
           description?: string;
           importance?: number;
+          sound?: string;
           vibration?: boolean;
+          lights?: boolean;
+          lightColor?: string;
           visibility?: number;
         }) => Promise<void>;
         schedule?: (options: {
@@ -41,10 +46,41 @@ interface CapacitorWindow {
             id: number;
             title: string;
             body: string;
+            largeBody?: string;
             channelId?: string;
-            schedule?: { at: Date };
+            sound?: string;
+            smallIcon?: string;
+            iconColor?: string;
+            schedule?: { at: Date; allowWhileIdle?: boolean };
             extra?: Record<string, unknown>;
           }>;
+        }) => Promise<void>;
+      };
+      ForegroundService?: {
+        startForegroundService?: (options: {
+          id: number;
+          title: string;
+          body: string;
+          smallIcon: string;
+          silent?: boolean;
+          notificationChannelId?: string;
+          serviceType?: number;
+        }) => Promise<void>;
+        updateForegroundService?: (options: {
+          id: number;
+          title: string;
+          body: string;
+          smallIcon: string;
+          silent?: boolean;
+          notificationChannelId?: string;
+          serviceType?: number;
+        }) => Promise<void>;
+        stopForegroundService?: () => Promise<void>;
+        createNotificationChannel?: (options: {
+          id: string;
+          name: string;
+          description?: string;
+          importance?: number;
         }) => Promise<void>;
       };
     };
@@ -190,26 +226,43 @@ export function registerNativeDeepLink(onUrl: (url: string) => void): () => void
   };
 }
 
-let channelCreated = false;
-const NATIVE_ALERT_CHANNEL_ID = 'freshly-alerts';
+const createdToneChannels = new Set<string>();
+const TONE_CHANNEL_LABELS: Record<OrderAlertTone, string> = {
+  maritime_bell: 'Maritime Bell',
+  classic_ding: 'Counter Bell',
+  chime_triple: 'Triple Chime',
+  urgent_alarm: 'Kitchen Urgent Ring',
+  soft_chime: 'Calm Wave Chime',
+};
 
-export async function ensureNativeNotificationChannel(): Promise<void> {
-  if (channelCreated) return;
+export function getNativeChannelIdForTone(tone: OrderAlertTone = 'maritime_bell'): string {
+  return `freshly_orders_${tone}`;
+}
+
+export async function ensureNativeNotificationChannel(
+  tone: OrderAlertTone = 'maritime_bell'
+): Promise<string> {
+  const channelId = getNativeChannelIdForTone(tone);
+  if (createdToneChannels.has(channelId)) return channelId;
   try {
     const ln = getCap()?.Plugins?.LocalNotifications;
-    if (!ln?.createChannel) return;
+    if (!ln?.createChannel) return channelId;
     await ln.createChannel({
-      id: NATIVE_ALERT_CHANNEL_ID,
-      name: 'FRESHLY Alerts',
-      description: 'Order updates, kitchen bells, and special café offers',
-      importance: 4,
+      id: channelId,
+      name: `FRESHLY Orders · ${TONE_CHANNEL_LABELS[tone]}`,
+      description: 'Live incoming café orders and ready alerts',
+      importance: 5,
+      sound: `${tone}.wav`,
       vibration: true,
+      lights: true,
+      lightColor: '#0284C7',
       visibility: 1,
     });
-    channelCreated = true;
+    createdToneChannels.add(channelId);
   } catch {
     // Ignore on unsupported platforms
   }
+  return channelId;
 }
 
 export async function checkNativeNotificationPermission(): Promise<'granted' | 'denied' | 'prompt'> {
@@ -218,7 +271,7 @@ export async function checkNativeNotificationPermission(): Promise<'granted' | '
     if (!ln?.checkPermissions) return 'prompt';
     const res = await ln.checkPermissions();
     if (res?.display === 'granted') {
-      await ensureNativeNotificationChannel();
+      await ensureNativeNotificationChannel('maritime_bell');
       return 'granted';
     }
     if (res?.display === 'denied') return 'denied';
@@ -234,7 +287,7 @@ export async function requestNativeNotificationPermission(): Promise<'granted' |
     if (!ln?.requestPermissions) return 'denied';
     const res = await ln.requestPermissions();
     if (res?.display === 'granted') {
-      await ensureNativeNotificationChannel();
+      await ensureNativeNotificationChannel('maritime_bell');
       return 'granted';
     }
     return 'denied';
@@ -246,20 +299,21 @@ export async function requestNativeNotificationPermission(): Promise<'granted' |
 export async function scheduleNativeNotification(
   title: string,
   body: string,
-  seedKey = ''
+  seedKey = '',
+  tone: OrderAlertTone = 'maritime_bell'
 ): Promise<boolean> {
   try {
     const ln = getCap()?.Plugins?.LocalNotifications;
     if (!ln?.schedule) return false;
     const perm = await checkNativeNotificationPermission();
     if (perm !== 'granted') return false;
-    await ensureNativeNotificationChannel();
+    const channelId = await ensureNativeNotificationChannel(tone);
 
     let hash = Date.now() & 0x7fffffff;
     for (let i = 0; i < seedKey.length; i++) {
       hash = ((hash * 31) + seedKey.charCodeAt(i)) & 0x7fffffff;
     }
-    const id = Math.max(1, hash);
+    const id = Math.max(1000, hash);
 
     await ln.schedule({
       notifications: [
@@ -267,8 +321,11 @@ export async function scheduleNativeNotification(
           id,
           title,
           body,
-          channelId: NATIVE_ALERT_CHANNEL_ID,
-          schedule: { at: new Date(Date.now() + 250) },
+          largeBody: body,
+          channelId,
+          sound: `${tone}.wav`,
+          smallIcon: 'ic_stat_freshly',
+          iconColor: '#05384C',
         },
       ],
     });
@@ -277,3 +334,70 @@ export async function scheduleNativeNotification(
     return false;
   }
 }
+
+const BG_MONITOR_CHANNEL_ID = 'freshly_bg_monitor';
+let bgMonitorRunning = false;
+
+export function isNativeForegroundServiceAvailable(): boolean {
+  return Boolean(getCap()?.Plugins?.ForegroundService?.startForegroundService);
+}
+
+export function isNativeBackgroundMonitorRunning(): boolean {
+  return bgMonitorRunning;
+}
+
+export async function startNativeBackgroundMonitor(lang: string): Promise<boolean> {
+  try {
+    const fg = getCap()?.Plugins?.ForegroundService;
+    if (!fg?.startForegroundService) return false;
+    const perm = await checkNativeNotificationPermission();
+    if (perm !== 'granted') return false;
+
+    await fg
+      .createNotificationChannel?.({
+        id: BG_MONITOR_CHANNEL_ID,
+        name: lang === 'ar' ? 'خدمة مراقبة الطلبات في الخلفية' : 'Background Order Monitor',
+        description:
+          lang === 'ar'
+            ? 'تحافظ على اتصال الطلبات نشطاً عند تصغير التطبيق أو قفل الشاشة'
+            : 'Keeps live order alerts active while minimized or screen locked',
+        importance: 2,
+      })
+      .catch(() => {});
+
+    const title =
+      lang === 'ar' ? 'FRESHLY · مراقبة الطلبات المباشرة نشطة' : 'FRESHLY · Live Order Monitor Active';
+    const body =
+      lang === 'ar'
+        ? 'سيصلك تنبيه فوري بالصوت المختار عند وصول أي طلب جديد حتى مع قفل الشاشة'
+        : 'Real-time order sound & lock-screen alerts remain active in background';
+
+    await fg.startForegroundService({
+      id: 901,
+      title,
+      body,
+      smallIcon: 'ic_stat_freshly',
+      silent: true,
+      notificationChannelId: BG_MONITOR_CHANNEL_ID,
+      serviceType: 1, // ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    });
+    bgMonitorRunning = true;
+    return true;
+  } catch {
+    bgMonitorRunning = false;
+    return false;
+  }
+}
+
+export async function stopNativeBackgroundMonitor(): Promise<void> {
+  try {
+    const fg = getCap()?.Plugins?.ForegroundService;
+    if (!fg?.stopForegroundService) return;
+    await fg.stopForegroundService();
+  } catch {
+    // Ignore
+  } finally {
+    bgMonitorRunning = false;
+  }
+}
+

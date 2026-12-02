@@ -18,6 +18,13 @@ export type PaymentMethod = 'card' | 'apple_pay' | 'instapay' | 'cash';
 
 export type PaymentStatus = 'paid' | 'pending_cash' | 'refunded';
 
+export type OrderAlertTone =
+  | 'maritime_bell'
+  | 'classic_ding'
+  | 'chime_triple'
+  | 'urgent_alarm'
+  | 'soft_chime';
+
 export interface CafeSettings {
   cafeName: string;
   tagline: string;
@@ -32,6 +39,7 @@ export interface CafeSettings {
   thermalWidth: '58mm' | '80mm';
   receiptFooter: string;
   soundAlertsEnabled: boolean;
+  orderAlertTone?: OrderAlertTone;
   logoUrl?: string;
   todaysOffersTitle?: string;
   todaysOffersSubtitle?: string;

@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: CafeSettings = {
   thermalWidth: '80mm',
   receiptFooter: 'FRESHLY · Premier Beveridge Co — Good Drinks... Good Mood',
   soundAlertsEnabled: true,
+  orderAlertTone: 'maritime_bell',
   logoUrl: '',
 };
 

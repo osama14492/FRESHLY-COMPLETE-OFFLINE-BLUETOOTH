@@ -12,7 +12,9 @@
   },
   "plugins": {
     "LocalNotifications": {
-      "iconColor": "#05384C"
+      "smallIcon": "ic_stat_freshly",
+      "iconColor": "#05384C",
+      "sound": "maritime_bell.wav"
     },
     "PushNotifications": {
       "presentationOptions": ["badge", "sound", "alert"]

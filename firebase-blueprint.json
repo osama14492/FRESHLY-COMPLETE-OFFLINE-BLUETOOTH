@@ -18,6 +18,7 @@
         "thermalWidth": { "type": "string", "enum": ["58mm", "80mm"] },
         "receiptFooter": { "type": "string", "maxLength": 200 },
         "soundAlertsEnabled": { "type": "boolean" },
+        "orderAlertTone": { "type": "string", "enum": ["maritime_bell", "classic_ding", "chime_triple", "urgent_alarm", "soft_chime"] },
         "logoUrl": { "type": "string", "maxLength": 350000 },
         "todaysOffersTitle": { "type": "string", "maxLength": 100 },
         "todaysOffersSubtitle": { "type": "string", "maxLength": 160 },

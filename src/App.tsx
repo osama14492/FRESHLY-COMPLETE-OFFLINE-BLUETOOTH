@@ -36,10 +36,13 @@ import {
 } from './lib/firebase';
 import {
   closeSystemBrowser,
+  ensureNativeNotificationChannel,
   isCapacitorNative,
   openSystemBrowser,
   registerNativeBackButton,
   registerNativeDeepLink,
+  startNativeBackgroundMonitor,
+  stopNativeBackgroundMonitor,
   syncNativeStatusBar,
 } from './utils/capacitorBridge';
 import {
@@ -95,6 +98,7 @@ import {
   getNotificationPermissionState,
   playOrderAlertChime,
   requestBackgroundNotificationPermission,
+  setActiveOrderAlertTone,
   showBackgroundNotification,
 } from './utils/audioAndAlerts';
 import { getItemName } from './components/LocalizedHelper';
@@ -586,11 +590,15 @@ export default function App() {
             lastTrackedStatusRef.current !== next.status &&
             next.status === 'ready'
           ) {
-            if (settings.soundAlertsEnabled) playOrderAlertChime('ready');
+            if (settings.soundAlertsEnabled) {
+              playOrderAlertChime('ready', settings.orderAlertTone);
+            }
             showBackgroundNotification(
               settings.cafeName,
               `${next.orderNumber} (${t.roomLabel} ${next.tableNumber}) — ${t.statusReady}`,
-              `order-ready-${next.id}`
+              `order-ready-${next.id}`,
+              '/?track=' + encodeURIComponent(next.id),
+              settings.orderAlertTone
             );
             showToast(`${next.orderNumber}: ${t.statusReady}`);
           }
@@ -602,7 +610,7 @@ export default function App() {
       }
     );
     return () => unsubOrder();
-  }, [activeOrderId, settings.cafeName, settings.soundAlertsEnabled, t.statusReady, t.roomLabel]);
+  }, [activeOrderId, settings.cafeName, settings.soundAlertsEnabled, settings.orderAlertTone, t.statusReady, t.roomLabel]);
 
   // Staff Role-Scoped Real-Time Listeners (Orders, Inventory, Shifts, Backups, Staff, Audit Logs)
   useEffect(() => {
@@ -622,11 +630,15 @@ export default function App() {
             if (!seenOrderIdsRef.current.has(o.id)) {
               seenOrderIdsRef.current.add(o.id);
               if (o.status === 'pending') {
-                if (settings.soundAlertsEnabled) playOrderAlertChime('new_order');
+                if (settings.soundAlertsEnabled) {
+                  playOrderAlertChime('new_order', settings.orderAlertTone);
+                }
                 showBackgroundNotification(
                   `${settings.cafeName} · New Order #${o.orderNumber}`,
                   `${t.roomLabel} ${o.tableNumber} · ${o.customerAlias} (${o.items.length} items)`,
-                  `new-order-${o.id}`
+                  `new-order-${o.id}`,
+                  '/',
+                  settings.orderAlertTone
                 );
                 showToast(`New Order #${o.orderNumber} (${t.roomLabel} ${o.tableNumber})`);
               }
@@ -748,7 +760,7 @@ export default function App() {
       unsubExpenses();
       unsubCustody();
     };
-  }, [staffRole, staffPermissions, settings.cafeName, settings.soundAlertsEnabled, t.roomLabel]);
+  }, [staffRole, staffPermissions, settings.cafeName, settings.soundAlertsEnabled, settings.orderAlertTone, t.roomLabel]);
 
   const syncOfflineQueue = async () => {
     const queue = getOfflineQueue();
@@ -844,10 +856,15 @@ export default function App() {
   }, [isStaff, user?.email]);
 
   const handleEnableAlerts = async () => {
-    playOrderAlertChime('deal');
+    playOrderAlertChime('new_order', settings.orderAlertTone);
     const perm = await requestBackgroundNotificationPermission();
-    setAlertsEnabled(perm === 'granted');
-    if (perm === 'granted') {
+    const granted = perm === 'granted';
+    setAlertsEnabled(granted);
+    if (granted) {
+      if (isNativeApp) {
+        await ensureNativeNotificationChannel(settings.orderAlertTone || 'maritime_bell');
+        await startNativeBackgroundMonitor(lang);
+      }
       showToast(t.alertsActive);
     } else if (isNativeApp) {
       showToast(
@@ -963,7 +980,7 @@ export default function App() {
     if (isDemoMode || isOffline) {
       setOrders((prev) => [localOrder, ...prev]);
     }
-    if (settings.soundAlertsEnabled) playOrderAlertChime('new_order');
+    if (settings.soundAlertsEnabled) playOrderAlertChime('new_order', settings.orderAlertTone);
     showToast(`${orderNumber} · ${isOffline ? t.offlineSyncQueue : t.statusPending}`);
     return localOrder;
   };
@@ -1104,6 +1121,7 @@ export default function App() {
             thermalWidth: settings.thermalWidth || '80mm',
             receiptFooter: (settings.receiptFooter || DEFAULT_SETTINGS.receiptFooter).slice(0, 200),
             soundAlertsEnabled: Boolean(settings.soundAlertsEnabled),
+            orderAlertTone: settings.orderAlertTone || 'maritime_bell',
             ...(settings.logoUrl ? { logoUrl: settings.logoUrl.slice(0, 350000) } : {}),
             ...(settings.todaysOffersTitle ? { todaysOffersTitle: settings.todaysOffersTitle.slice(0, 100) } : {}),
             ...(settings.todaysOffersSubtitle ? { todaysOffersSubtitle: settings.todaysOffersSubtitle.slice(0, 160) } : {}),
@@ -1985,6 +2003,7 @@ export default function App() {
             thermalWidth: s.thermalWidth || '80mm',
             receiptFooter: (s.receiptFooter || '').slice(0, 200),
             soundAlertsEnabled: Boolean(s.soundAlertsEnabled),
+            orderAlertTone: s.orderAlertTone || 'maritime_bell',
             logoUrl: typeof s.logoUrl === 'string' ? s.logoUrl.slice(0, 350000) : '',
             todaysOffersTitle: typeof s.todaysOffersTitle === 'string' ? s.todaysOffersTitle.slice(0, 100) : '',
             todaysOffersSubtitle: typeof s.todaysOffersSubtitle === 'string' ? s.todaysOffersSubtitle.slice(0, 160) : '',
@@ -2103,13 +2122,17 @@ export default function App() {
   };
 
   const handleSaveSettings = async (next: CafeSettings) => {
+    setActiveOrderAlertTone(next.orderAlertTone || 'maritime_bell');
+    if (isNativeApp) {
+      ensureNativeNotificationChannel(next.orderAlertTone || 'maritime_bell').catch(() => {});
+    }
     if (isDemoMode && !isStaff) {
       setSettings(next);
       await recordAuditLog(
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'}`
+        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'} · Tone=${next.orderAlertTone || 'maritime_bell'}`
       );
       showToast(t.saveChanges);
       return;
@@ -2129,6 +2152,7 @@ export default function App() {
         thermalWidth: next.thermalWidth || '80mm',
         receiptFooter: (next.receiptFooter || '').slice(0, 200),
         soundAlertsEnabled: Boolean(next.soundAlertsEnabled),
+        orderAlertTone: next.orderAlertTone || 'maritime_bell',
         logoUrl: typeof next.logoUrl === 'string' ? next.logoUrl.slice(0, 350000) : '',
         todaysOffersTitle: typeof next.todaysOffersTitle === 'string' ? next.todaysOffersTitle.slice(0, 100) : '',
         todaysOffersSubtitle: typeof next.todaysOffersSubtitle === 'string' ? next.todaysOffersSubtitle.slice(0, 160) : '',
@@ -2143,7 +2167,7 @@ export default function App() {
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'}`
+        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'} · Tone=${next.orderAlertTone || 'maritime_bell'}`
       );
       showToast(t.saveChanges);
     } catch (err) {
@@ -2447,6 +2471,30 @@ export default function App() {
       syncNativeStatusBar(activeTheme.primaryHex);
     }
   }, [isNativeApp, activeTheme.primaryHex]);
+
+  // Keep active alert tone + native Android notification channels + Foreground Monitor synced
+  useEffect(() => {
+    const tone = settings.orderAlertTone || 'maritime_bell';
+    setActiveOrderAlertTone(tone);
+    if (isNativeApp) {
+      ensureNativeNotificationChannel(tone).catch(() => {});
+    }
+  }, [isNativeApp, settings.orderAlertTone]);
+
+  useEffect(() => {
+    if (!isNativeApp) return undefined;
+    const hasPendingCustomerOrder =
+      Boolean(activeOrderId) &&
+      activeOrder?.status !== 'served' &&
+      activeOrder?.status !== 'cancelled';
+    const shouldRunMonitor = alertsEnabled && (isStaff || hasPendingCustomerOrder);
+    if (shouldRunMonitor) {
+      startNativeBackgroundMonitor(lang).catch(() => {});
+    } else {
+      stopNativeBackgroundMonitor().catch(() => {});
+    }
+    return undefined;
+  }, [isNativeApp, alertsEnabled, isStaff, activeOrderId, activeOrder?.status, lang]);
 
   if (isApkAuthBridge) {
     const startBridgeSignIn = async () => {

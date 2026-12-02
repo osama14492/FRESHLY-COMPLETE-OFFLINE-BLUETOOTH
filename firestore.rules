@@ -87,7 +87,7 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'cafeName', 'tagline', 'logoPalette', 'appTheme', 'defaultCurrency',
         'rateEgpPerUsd', 'rateEurPerUsd', 'taxPercent', 'serviceFeePercent',
-        'tableCount', 'thermalWidth', 'receiptFooter', 'soundAlertsEnabled',
+        'tableCount', 'thermalWidth', 'receiptFooter', 'soundAlertsEnabled', 'orderAlertTone',
         'logoUrl', 'todaysOffersTitle', 'todaysOffersSubtitle',
         'qrLogoUrl', 'qrTitle', 'qrSubtitle', 'qrHeadline', 'qrFooterText',
         'updatedAt'
@@ -105,6 +105,7 @@ service cloud.firestore {
       && data.thermalWidth in ['58mm', '80mm']
       && data.receiptFooter is string && data.receiptFooter.size() <= 200
       && data.soundAlertsEnabled is bool
+      && (!('orderAlertTone' in data) || data.orderAlertTone in ['maritime_bell', 'classic_ding', 'chime_triple', 'urgent_alarm', 'soft_chime'])
       && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 350000))
       && (!('todaysOffersTitle' in data) || (data.todaysOffersTitle is string && data.todaysOffersTitle.size() <= 100))
       && (!('todaysOffersSubtitle' in data) || (data.todaysOffersSubtitle is string && data.todaysOffersSubtitle.size() <= 160))
