@@ -110,6 +110,7 @@ import {
   SavedReportEntry,
   buildAnalyticsCsv,
   buildAnalyticsReportHtml,
+  buildDailyReportBreakdown,
   buildReportTimestampedName,
   buildShiftZReportHtml,
   deleteSavedReportFromArchive,
@@ -1066,6 +1067,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     };
   }, [reportOrders, reportExpenses, inventory, reportTargetCurrency, settings]);
 
+  const dailyReportRows = useMemo(
+    () =>
+      buildDailyReportBreakdown({
+        startMs: reportBounds.startMs,
+        endMs: reportBounds.endMs,
+        orders: reportOrders,
+        expenses: reportExpenses,
+        settings,
+        targetCurrency: reportTargetCurrency,
+        lang,
+      }),
+    [reportBounds.startMs, reportBounds.endMs, reportOrders, reportExpenses, settings, reportTargetCurrency, lang]
+  );
+
   const autoOrientationInfo = useMemo(() => {
     const maxRowTextLength = reportOrders.reduce((maxLen, o) => {
       const itemsText = o.items.map((it) => `${it.qty}x ${it.name}`).join(', ');
@@ -1077,6 +1092,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       custodyCount: custodyRecords.length,
       shiftsCount: shifts.length,
       lowStockCount: analytics.lowStockCount,
+      dailyDaysCount: dailyReportRows.length,
       maxRowTextLength,
     });
   }, [
@@ -1085,6 +1101,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     custodyRecords.length,
     shifts.length,
     analytics.lowStockCount,
+    dailyReportRows.length,
   ]);
 
   const openShift = useMemo(() => shifts.find((s) => s.status === 'open') || null, [shifts]);
@@ -1440,6 +1457,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       settings,
       lang,
       periodLabel: reportBounds.label,
+      startMs: reportBounds.startMs,
+      endMs: reportBounds.endMs,
       reportTitle: baseName,
       generatedAt: now,
       reportCurrencyMode,
@@ -1455,11 +1474,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       settings,
       lang,
       periodLabel: reportBounds.label,
+      startMs: reportBounds.startMs,
+      endMs: reportBounds.endMs,
       generatedAt: now,
       reportTitle: baseName,
       orders: reportOrders,
       expenses: reportExpenses,
       custodyRecords,
+      targetCurrency: reportTargetCurrency,
       analytics,
     });
     return {
@@ -3264,6 +3286,112 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             </div>
 
+            {/* Complete Daily Summary Table (includes days with 0 sales / 0 expenses) */}
+            <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between">
+                <h4 className="text-sm font-bold text-[#06283D]">
+                  {lang === 'ar'
+                    ? `السجل اليومي الشامل لجميع أيام الفترة (${dailyReportRows.length} يوم)`
+                    : `Daily Summary — All Period Days (${dailyReportRows.length})`}
+                </h4>
+                <span className="text-xs font-bold text-[#0B4F6C] tabular-nums">
+                  {t.netProfit}: {formatMoney(analytics.netProfitAllEgp, 'EGP', lang)}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-start text-xs border-collapse">
+                  <thead className="bg-[#0B4F6C] text-white">
+                    <tr>
+                      <th className="py-2.5 px-3 text-start font-semibold">{t.expenseDate}</th>
+                      <th className="py-2.5 px-3 text-start font-semibold">
+                        {lang === 'ar' ? 'اليوم' : 'Day'}
+                      </th>
+                      <th className="py-2.5 px-3 text-end font-semibold">{t.ordersCount}</th>
+                      <th className="py-2.5 px-3 text-end font-semibold">
+                        {t.totalRevenue} (EGP)
+                      </th>
+                      <th className="py-2.5 px-3 text-end font-semibold">
+                        {lang === 'ar' ? 'عدد المصروفات' : 'Exp. Count'}
+                      </th>
+                      <th className="py-2.5 px-3 text-end font-semibold">
+                        {t.totalExpenses} (EGP)
+                      </th>
+                      <th className="py-2.5 px-3 text-end font-semibold">{t.netProfit} (EGP)</th>
+                      <th className="py-2.5 px-3 text-center font-semibold">
+                        {lang === 'ar' ? 'الحالة' : 'Status'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sky-100">
+                    {dailyReportRows.map((d) => (
+                      <tr
+                        key={`daily_row_${d.dateKey}`}
+                        className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
+                      >
+                        <td className="py-2.5 px-3 font-mono-tabular font-bold text-[#06283D] whitespace-nowrap">
+                          {d.dateKey}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{d.dayLabel}</td>
+                        <td className="py-2.5 px-3 text-end font-mono-tabular">{d.ordersCount}</td>
+                        <td className="py-2.5 px-3 text-end font-semibold tabular-nums">
+                          {formatMoney(d.revenueEgp, 'EGP', lang)}
+                        </td>
+                        <td className="py-2.5 px-3 text-end font-mono-tabular">{d.expensesCount}</td>
+                        <td className="py-2.5 px-3 text-end font-semibold tabular-nums text-rose-700">
+                          {formatMoney(d.expensesEgp, 'EGP', lang)}
+                        </td>
+                        <td className="py-2.5 px-3 text-end font-bold tabular-nums text-[#0B4F6C]">
+                          {formatMoney(d.netProfitEgp, 'EGP', lang)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                              d.hasActivity
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {d.hasActivity
+                              ? lang === 'ar'
+                                ? 'حركة مسجلة'
+                                : 'Active'
+                              : lang === 'ar'
+                                ? 'لا توجد حركة (0)'
+                                : 'Zero (0)'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-sky-100/90 border-t-2 border-sky-200 font-bold text-[#06283D]">
+                    <tr>
+                      <td colSpan={2} className="py-2.5 px-3">
+                        {lang === 'ar'
+                          ? `الإجمالي (${dailyReportRows.length} يوم)`
+                          : `Total (${dailyReportRows.length} days)`}
+                      </td>
+                      <td className="py-2.5 px-3 text-end font-mono-tabular">
+                        {analytics.ordersCount}
+                      </td>
+                      <td className="py-2.5 px-3 text-end tabular-nums">
+                        {formatMoney(analytics.totalRevenueAllEgp, 'EGP', lang)}
+                      </td>
+                      <td className="py-2.5 px-3 text-end font-mono-tabular">
+                        {reportExpenses.length}
+                      </td>
+                      <td className="py-2.5 px-3 text-end tabular-nums text-rose-700">
+                        {formatMoney(analytics.totalExpensesAllEgp, 'EGP', lang)}
+                      </td>
+                      <td className="py-2.5 px-3 text-end tabular-nums text-[#0B4F6C]">
+                        {formatMoney(analytics.netProfitAllEgp, 'EGP', lang)}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
             {/* Full Formatted Order Ledger Table (Zebra-Striped) */}
             <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between">
@@ -3360,32 +3488,40 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
 
             {/* Expenses Summary Section inside Printable Report (Zebra-Striped) */}
-            {reportExpenses.length > 0 && (
-              <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
-                <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between text-xs font-bold text-[#06283D]">
-                  <span>
-                    {t.tabExpenses} ({reportExpenses.length})
-                  </span>
-                  <span className="text-rose-700 tabular-nums">
-                    {formatMoney(analytics.totalExpensesAllEgp, 'EGP', lang)}
-                  </span>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-start text-xs border-collapse">
-                    <thead className="bg-[#0B4F6C] text-white">
+            <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between text-xs font-bold text-[#06283D]">
+                <span>
+                  {t.tabExpenses} ({reportExpenses.length})
+                </span>
+                <span className="text-rose-700 tabular-nums">
+                  {formatMoney(analytics.totalExpensesAllEgp, 'EGP', lang)}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-start text-xs border-collapse">
+                  <thead className="bg-[#0B4F6C] text-white">
+                    <tr>
+                      <th className="py-2.5 px-3 text-start font-semibold">{t.expenseDate}</th>
+                      <th className="py-2.5 px-3 text-start font-semibold">{t.expenseTitle}</th>
+                      <th className="py-2.5 px-3 text-start font-semibold">
+                        {lang === 'ar' ? 'التصنيف' : 'Category'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start font-semibold">{t.orderNotes}</th>
+                      <th className="py-2.5 px-3 text-end font-semibold">Original</th>
+                      <th className="py-2.5 px-3 text-end font-semibold">EGP</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sky-100">
+                    {reportExpenses.length === 0 ? (
                       <tr>
-                        <th className="py-2.5 px-3 text-start font-semibold">{t.expenseDate}</th>
-                        <th className="py-2.5 px-3 text-start font-semibold">{t.expenseTitle}</th>
-                        <th className="py-2.5 px-3 text-start font-semibold">
-                          {lang === 'ar' ? 'التصنيف' : 'Category'}
-                        </th>
-                        <th className="py-2.5 px-3 text-start font-semibold">{t.orderNotes}</th>
-                        <th className="py-2.5 px-3 text-end font-semibold">Original</th>
-                        <th className="py-2.5 px-3 text-end font-semibold">EGP</th>
+                        <td colSpan={6} className="py-6 text-center text-slate-500">
+                          {lang === 'ar'
+                            ? 'لا توجد مصروفات مسجلة في هذه الفترة (0)'
+                            : 'No expenses recorded in this period (0)'}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-sky-100">
-                      {reportExpenses.map((ex) => (
+                    ) : (
+                      reportExpenses.map((ex) => (
                         <tr
                           key={`rep_exp_${ex.id}`}
                           className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
@@ -3409,12 +3545,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             )}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
-            )}
+            </div>
 
             {/* Custody Summary inside Printable Report (Zebra-Striped) */}
             {custodyRecords.length > 0 && (

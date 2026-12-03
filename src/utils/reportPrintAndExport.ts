@@ -113,6 +113,98 @@ function formatDateTime(value: unknown, lang: Language): string {
   return new Date(parseTimestampMs(value)).toLocaleString(locale);
 }
 
+function toLocalDateKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export interface DailyBreakdownRow {
+  dateKey: string;
+  dayLabel: string;
+  ordersCount: number;
+  revenueEgp: number;
+  revenueInTarget: number;
+  expensesCount: number;
+  expensesEgp: number;
+  expensesInTarget: number;
+  netProfitEgp: number;
+  netProfitInTarget: number;
+  hasActivity: boolean;
+}
+
+/**
+ * Generates one row for EVERY calendar day in [startMs .. endMs] inclusive.
+ * Days with no recorded sales or expenses still appear with explicit 0 values.
+ */
+export function buildDailyReportBreakdown(params: {
+  startMs: number;
+  endMs: number;
+  orders: CafeOrder[];
+  expenses: ExpenseItem[];
+  settings: CafeSettings;
+  targetCurrency: Currency;
+  lang: Language;
+}): DailyBreakdownRow[] {
+  const { startMs, endMs, orders, expenses, settings, targetCurrency, lang } = params;
+  const sDate = new Date(Math.min(startMs, endMs));
+  const eDate = new Date(Math.max(startMs, endMs));
+  const cursor = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate(), 12, 0, 0, 0);
+  const endNoon = new Date(eDate.getFullYear(), eDate.getMonth(), eDate.getDate(), 12, 0, 0, 0);
+
+  const ordersByDay: Record<string, { count: number; egp: number; target: number }> = {};
+  for (const o of orders) {
+    if (o.status === 'cancelled') continue;
+    const key = toLocalDateKey(parseTimestampMs(o.createdAt));
+    if (!ordersByDay[key]) ordersByDay[key] = { count: 0, egp: 0, target: 0 };
+    ordersByDay[key].count += 1;
+    ordersByDay[key].egp += convertAmount(o.totalAmount, o.currency, 'EGP', settings);
+    ordersByDay[key].target += convertAmount(o.totalAmount, o.currency, targetCurrency, settings);
+  }
+
+  const expensesByDay: Record<string, { count: number; egp: number; target: number }> = {};
+  for (const ex of expenses) {
+    const rawDate = String(ex.date || '').trim();
+    const key = /^\d{4}-\d{2}-\d{2}/.test(rawDate)
+      ? rawDate.slice(0, 10)
+      : toLocalDateKey(Date.parse(rawDate) || Date.now());
+    if (!expensesByDay[key]) expensesByDay[key] = { count: 0, egp: 0, target: 0 };
+    expensesByDay[key].count += 1;
+    expensesByDay[key].egp += convertAmount(ex.amount, ex.currency, 'EGP', settings);
+    expensesByDay[key].target += convertAmount(ex.amount, ex.currency, targetCurrency, settings);
+  }
+
+  const locale = lang === 'ar' ? 'ar-EG' : 'en-US';
+  const rows: DailyBreakdownRow[] = [];
+  let guard = 0;
+  while (cursor.getTime() <= endNoon.getTime() && guard < 366) {
+    guard += 1;
+    const dateKey = `${cursor.getFullYear()}-${pad2(cursor.getMonth() + 1)}-${pad2(cursor.getDate())}`;
+    const dayLabel = cursor.toLocaleDateString(locale, { weekday: 'short' });
+    const ord = ordersByDay[dateKey] || { count: 0, egp: 0, target: 0 };
+    const exp = expensesByDay[dateKey] || { count: 0, egp: 0, target: 0 };
+    const revenueEgp = Number(ord.egp.toFixed(2));
+    const revenueInTarget = Number(ord.target.toFixed(2));
+    const expensesEgp = Number(exp.egp.toFixed(2));
+    const expensesInTarget = Number(exp.target.toFixed(2));
+    rows.push({
+      dateKey,
+      dayLabel,
+      ordersCount: ord.count,
+      revenueEgp,
+      revenueInTarget,
+      expensesCount: exp.count,
+      expensesEgp,
+      expensesInTarget,
+      netProfitEgp: Number((revenueEgp - expensesEgp).toFixed(2)),
+      netProfitInTarget: Number((revenueInTarget - expensesInTarget).toFixed(2)),
+      hasActivity: ord.count > 0 || exp.count > 0,
+    });
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return rows;
+}
+
 /**
  * Automatically selects Portrait vs Landscape based on the actual tables/columns in the report.
  */
@@ -122,6 +214,7 @@ export function resolveAutoReportOrientation(params: {
   custodyCount: number;
   shiftsCount: number;
   lowStockCount: number;
+  dailyDaysCount?: number;
   maxRowTextLength?: number;
 }): {
   orientation: ReportPageOrientation;
@@ -134,6 +227,7 @@ export function resolveAutoReportOrientation(params: {
     params.custodyCount > 0 ||
     params.shiftsCount > 0 ||
     params.lowStockCount > 0 ||
+    (params.dailyDaysCount || 0) > 1 ||
     (params.maxRowTextLength || 0) > 42;
 
   if (hasWideLedger) {
@@ -548,11 +642,14 @@ export function buildAnalyticsCsv(params: {
   settings: CafeSettings;
   lang: Language;
   periodLabel: string;
+  startMs?: number;
+  endMs?: number;
   generatedAt?: Date;
   reportTitle: string;
   orders: CafeOrder[];
   expenses: ExpenseItem[];
   custodyRecords?: CustodyRecord[];
+  targetCurrency?: Currency;
   analytics: {
     totalRevenueAllEgp: number;
     totalExpensesAllEgp: number;
@@ -564,17 +661,30 @@ export function buildAnalyticsCsv(params: {
     settings,
     lang,
     periodLabel,
+    startMs = Date.now(),
+    endMs = Date.now(),
     generatedAt = new Date(),
     reportTitle,
     orders,
     expenses,
     custodyRecords = [],
+    targetCurrency = 'EGP',
     analytics,
   } = params;
   const currentEurToEgp = Number(
     ((settings.rateEgpPerUsd || 50) / (settings.rateEurPerUsd || 0.925926)).toFixed(2)
   );
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+  const dailyRows = buildDailyReportBreakdown({
+    startMs,
+    endMs,
+    orders,
+    expenses,
+    settings,
+    targetCurrency,
+    lang,
+  });
 
   const lines: string[] = [
     `${esc(settings.cafeName)},${esc(reportTitle)}`,
@@ -587,6 +697,21 @@ export function buildAnalyticsCsv(params: {
     `${esc('Total Revenue (EGP)')},${analytics.totalRevenueAllEgp}`,
     `${esc('Total Expenses (EGP)')},${analytics.totalExpensesAllEgp}`,
     `${esc('Net Profit (EGP)')},${analytics.netProfitAllEgp}`,
+    '',
+    '=== DAILY BREAKDOWN (ALL DAYS INCLUDING 0-ACTIVITY DAYS) ===',
+    'Date,Day,OrdersCount,Sales_EGP,ExpensesCount,Expenses_EGP,NetProfit_EGP,Status',
+    ...dailyRows.map((d) =>
+      [
+        esc(d.dateKey),
+        esc(d.dayLabel),
+        d.ordersCount,
+        d.revenueEgp,
+        d.expensesCount,
+        d.expensesEgp,
+        d.netProfitEgp,
+        esc(d.hasActivity ? 'ACTIVE' : 'NO_ACTIVITY_0'),
+      ].join(',')
+    ),
     '',
     '=== ORDERS ===',
     'OrderNumber,Room,Guest,DateTime,Items,Currency,OriginalTotal,EGP_Equivalent,PaymentMethod,PaymentStatus,Status',
@@ -663,6 +788,8 @@ export function buildAnalyticsReportHtml(params: {
   settings: CafeSettings;
   lang: Language;
   periodLabel: string;
+  startMs?: number;
+  endMs?: number;
   reportTitle?: string;
   generatedAt?: Date;
   reportCurrencyMode: 'original' | 'egp';
@@ -693,6 +820,8 @@ export function buildAnalyticsReportHtml(params: {
     settings,
     lang,
     periodLabel,
+    startMs = Date.now(),
+    endMs = Date.now(),
     reportTitle,
     generatedAt = new Date(),
     reportCurrencyMode,
@@ -710,6 +839,16 @@ export function buildAnalyticsReportHtml(params: {
   const generatedStr = generatedAt.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US');
   const lowStockItems = inventory.filter((iv) => iv.quantity <= iv.minThreshold);
 
+  const dailyBreakdown = buildDailyReportBreakdown({
+    startMs,
+    endMs,
+    orders,
+    expenses,
+    settings,
+    targetCurrency,
+    lang,
+  });
+
   const maxRowTextLength = orders.reduce((maxLen, o) => {
     const itemsText = o.items.map((it) => `${it.qty}x ${it.name}`).join(', ');
     return Math.max(maxLen, itemsText.length + (o.customerAlias?.length || 0));
@@ -721,6 +860,7 @@ export function buildAnalyticsReportHtml(params: {
     custodyCount: custodyRecords.length,
     shiftsCount: shifts.length,
     lowStockCount: lowStockItems.length,
+    dailyDaysCount: dailyBreakdown.length,
     maxRowTextLength,
   });
 
@@ -768,6 +908,29 @@ export function buildAnalyticsReportHtml(params: {
     })
     .join('');
 
+  const dailyBreakdownRowsHtml = dailyBreakdown
+    .map(
+      (d) => `<tr>
+        <td class="mono strong">${escapeHtml(d.dateKey)}</td>
+        <td>${escapeHtml(d.dayLabel)}</td>
+        <td class="num mono">${d.ordersCount}</td>
+        <td class="num">${escapeHtml(formatMoney(d.revenueEgp, 'EGP', lang))}</td>
+        <td class="num mono">${d.expensesCount}</td>
+        <td class="num">${escapeHtml(formatMoney(d.expensesEgp, 'EGP', lang))}</td>
+        <td class="num strong">${escapeHtml(formatMoney(d.netProfitEgp, 'EGP', lang))}</td>
+        <td class="center"><span class="badge">${
+          d.hasActivity
+            ? lang === 'ar'
+              ? 'حركة مسجلة'
+              : 'Active'
+            : lang === 'ar'
+              ? 'لا توجد حركة (0)'
+              : 'Zero (0)'
+        }</span></td>
+      </tr>`
+    )
+    .join('');
+
   const ordersRowsHtml = orders.length
     ? orders
         .map((o) => {
@@ -785,10 +948,9 @@ export function buildAnalyticsReportHtml(params: {
           </tr>`;
         })
         .join('')
-    : `<tr><td colspan="8" class="empty">${escapeHtml(t.noActiveOrder)}</td></tr>`;
+    : `<tr><td colspan="8" class="empty">${lang === 'ar' ? 'لا توجد مبيعات مسجلة في هذه الفترة (0)' : 'No sales recorded in this period (0)'}</td></tr>`;
 
-  const expensesSectionHtml = expenses.length
-    ? `<div class="section">
+  const expensesSectionHtml = `<div class="section">
         <div class="section-head">
           <h3>${escapeHtml(t.tabExpenses)} (${expenses.length})</h3>
           <span class="pill-total">${escapeHtml(t.totalExpenses)}: ${escapeHtml(
@@ -807,10 +969,12 @@ export function buildAnalyticsReportHtml(params: {
             </tr>
           </thead>
           <tbody>
-            ${expenses
-              .map((ex) => {
-                const egpVal = convertAmount(ex.amount, ex.currency, 'EGP', settings);
-                return `<tr>
+            ${
+              expenses.length
+                ? expenses
+                    .map((ex) => {
+                      const egpVal = convertAmount(ex.amount, ex.currency, 'EGP', settings);
+                      return `<tr>
                   <td class="mono small">${escapeHtml(ex.date)}</td>
                   <td class="strong">${escapeHtml(ex.title)}</td>
                   <td>${escapeHtml(ex.category)}</td>
@@ -818,8 +982,12 @@ export function buildAnalyticsReportHtml(params: {
                   <td class="num">${escapeHtml(formatMoney(ex.amount, ex.currency, lang))}</td>
                   <td class="num strong">${escapeHtml(formatMoney(egpVal, 'EGP', lang))}</td>
                 </tr>`;
-              })
-              .join('')}
+                    })
+                    .join('')
+                : `<tr><td colspan="6" class="empty">${
+                    lang === 'ar' ? 'لا توجد مصروفات مسجلة في هذه الفترة (0)' : 'No expenses recorded in this period (0)'
+                  }</td></tr>`
+            }
           </tbody>
           <tfoot>
             <tr>
@@ -828,8 +996,7 @@ export function buildAnalyticsReportHtml(params: {
             </tr>
           </tfoot>
         </table>
-      </div>`
-    : '';
+      </div>`;
 
   const custodySectionHtml = custodyRecords.length
     ? `<div class="section">
@@ -1186,6 +1353,41 @@ export function buildAnalyticsReportHtml(params: {
         </tfoot>
       </table>
     </div>
+  </div>
+
+  <div class="section">
+    <div class="section-head">
+      <h3>${lang === 'ar' ? `السجل اليومي الشامل لجميع أيام الفترة (${dailyBreakdown.length} يوم)` : `Daily Summary (${dailyBreakdown.length} Days)`}</h3>
+      <span class="pill-total">${escapeHtml(t.netProfit)}: ${escapeHtml(
+        formatMoney(analytics.netProfitAllEgp, 'EGP', lang)
+      )}</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>${escapeHtml(t.expenseDate)}</th>
+          <th>${lang === 'ar' ? 'اليوم' : 'Day'}</th>
+          <th class="num">${escapeHtml(t.ordersCount)}</th>
+          <th class="num">${escapeHtml(t.totalRevenue)} (EGP)</th>
+          <th class="num">${lang === 'ar' ? 'عدد المصروفات' : 'Exp. Count'}</th>
+          <th class="num">${escapeHtml(t.totalExpenses)} (EGP)</th>
+          <th class="num">${escapeHtml(t.netProfit)} (EGP)</th>
+          <th class="center">${lang === 'ar' ? 'الحالة' : 'Status'}</th>
+        </tr>
+      </thead>
+      <tbody>${dailyBreakdownRowsHtml}</tbody>
+      <tfoot>
+        <tr>
+          <td colspan="2">${lang === 'ar' ? 'الإجمالي' : 'Total'} (${dailyBreakdown.length} ${lang === 'ar' ? 'يوم' : 'days'})</td>
+          <td class="num mono">${analytics.ordersCount}</td>
+          <td class="num">${escapeHtml(formatMoney(analytics.totalRevenueAllEgp, 'EGP', lang))}</td>
+          <td class="num mono">${expenses.length}</td>
+          <td class="num">${escapeHtml(formatMoney(analytics.totalExpensesAllEgp, 'EGP', lang))}</td>
+          <td class="num">${escapeHtml(formatMoney(analytics.netProfitAllEgp, 'EGP', lang))}</td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
   </div>
 
   <div class="section">
