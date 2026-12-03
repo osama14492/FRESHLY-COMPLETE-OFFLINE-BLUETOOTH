@@ -106,6 +106,19 @@ import {
 } from '../utils/capacitorBridge';
 import { preloadGoogleGsi } from '../lib/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  SavedReportEntry,
+  buildAnalyticsCsv,
+  buildAnalyticsReportHtml,
+  buildReportTimestampedName,
+  buildShiftZReportHtml,
+  deleteSavedReportFromArchive,
+  exportTextFile,
+  loadSavedReports,
+  printHtmlDocument,
+  resolveAutoReportOrientation,
+  saveReportToLocalArchive,
+} from '../utils/reportPrintAndExport';
 
 const GITHUB_APK_WORKFLOW_YAML = `name: Build Updatable Android APK (FRESHLY)
 
@@ -705,6 +718,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [customTo, setCustomTo] = useState<string>(() => getTodayDateString());
   const [reportCurrencyMode, setReportCurrencyMode] = useState<'original' | 'egp'>('original');
   const [reportSavedToast, setReportSavedToast] = useState(false);
+  const [savedReports, setSavedReports] = useState<SavedReportEntry[]>(() => loadSavedReports());
+  const [reportActionStatus, setReportActionStatus] = useState<{
+    ok: boolean;
+    title: string;
+    detail: string;
+  } | null>(null);
+  const [busyReportAction, setBusyReportAction] = useState(false);
 
   // Shift Z-Report State
   const [openingCashInput, setOpeningCashInput] = useState<number>(1000);
@@ -976,10 +996,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       ordersCount: reportOrders.length,
       avgOrder,
       lowStockCount: lowStock.length,
+      lowStockItems: lowStock,
       topItems,
       paymentBreakdown,
     };
   }, [reportOrders, reportExpenses, inventory, reportTargetCurrency, settings]);
+
+  const autoOrientationInfo = useMemo(() => {
+    const maxRowTextLength = reportOrders.reduce((maxLen, o) => {
+      const itemsText = o.items.map((it) => `${it.qty}x ${it.name}`).join(', ');
+      return Math.max(maxLen, itemsText.length + (o.customerAlias?.length || 0));
+    }, 0);
+    return resolveAutoReportOrientation({
+      ordersCount: reportOrders.length,
+      expensesCount: reportExpenses.length,
+      custodyCount: custodyRecords.length,
+      shiftsCount: shifts.length,
+      lowStockCount: analytics.lowStockCount,
+      maxRowTextLength,
+    });
+  }, [
+    reportOrders,
+    reportExpenses.length,
+    custodyRecords.length,
+    shifts.length,
+    analytics.lowStockCount,
+  ]);
 
   const openShift = useMemo(() => shifts.find((s) => s.status === 'open') || null, [shifts]);
 
@@ -1328,42 +1370,168 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     link.click();
   };
 
-  const handleSaveReport = () => {
-    const today = getTodayDateString();
-    const currentEurToEgp = Number(
-      ((settings.rateEgpPerUsd || 50) / (settings.rateEurPerUsd || 0.925926)).toFixed(2)
-    );
-    const metaLines = [
-      `"${settings.cafeName}"`,
-      `"Report Period","${reportBounds.label}"`,
-      `"FX Rates","1 USD = ${settings.rateEgpPerUsd} EGP | 1 EUR = ${currentEurToEgp} EGP"`,
-      `"EGP Total",${analytics.perCurrencyTotals.EGP}`,
-      `"EUR Total",${analytics.perCurrencyTotals.EUR.toFixed(2)}`,
-      `"USD Total",${analytics.perCurrencyTotals.USD.toFixed(2)}`,
-      `"All Converted to EGP",${analytics.totalRevenueAllEgp}`,
-      `"Total Expenses (EGP)",${analytics.totalExpensesAllEgp}`,
-      `"Net Profit (EGP)",${analytics.netProfitAllEgp}`,
-      '',
-    ];
-    const header = 'OrderNumber,Room,Guest,DateTime,Currency,OriginalTotal,EGP_Equivalent,PaymentMethod,PaymentStatus,Status\n';
-    const rows = reportOrders
-      .map((o) => {
-        const dt = new Date(getOrderTimestampMs(o.createdAt)).toLocaleString();
-        const egpVal = convertAmount(o.totalAmount, o.currency, 'EGP', settings);
-        return `"${o.orderNumber}","${o.tableNumber}","${o.customerAlias.replace(/"/g, '""')}","${dt}",${o.currency},${o.totalAmount},${egpVal},${o.paymentMethod},${o.paymentStatus},${o.status}`;
-      })
-      .join('\n');
-    const blob = new Blob(['\uFEFF' + metaLines.join('\n') + header + rows], {
-      type: 'text/csv;charset=utf-8;',
+  const buildCurrentReportArtifacts = (now: Date = new Date()) => {
+    const baseName = buildReportTimestampedName(`FRESHLY_Report_${reportPeriod}`, now);
+    const htmlBuild = buildAnalyticsReportHtml({
+      settings,
+      lang,
+      periodLabel: reportBounds.label,
+      reportTitle: baseName,
+      generatedAt: now,
+      reportCurrencyMode,
+      targetCurrency: reportTargetCurrency,
+      orders: reportOrders,
+      expenses: reportExpenses,
+      custodyRecords,
+      shifts,
+      inventory,
+      analytics,
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Freshly_Premier_Beveridge_Co_Report_${reportPeriod}_${today}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setReportSavedToast(true);
-    setTimeout(() => setReportSavedToast(false), 2500);
+    const csvContent = buildAnalyticsCsv({
+      settings,
+      lang,
+      periodLabel: reportBounds.label,
+      generatedAt: now,
+      reportTitle: baseName,
+      orders: reportOrders,
+      expenses: reportExpenses,
+      custodyRecords,
+      analytics,
+    });
+    return {
+      baseName,
+      htmlFilename: `${baseName}.html`,
+      csvFilename: `${baseName}.csv`,
+      html: htmlBuild.html,
+      orientation: htmlBuild.orientation,
+      csvContent,
+    };
+  };
+
+  const handleSaveReport = async () => {
+    if (busyReportAction) return;
+    setBusyReportAction(true);
+    try {
+      const now = new Date();
+      const artifacts = buildCurrentReportArtifacts(now);
+      const entry: SavedReportEntry = {
+        id: `rep_${now.getTime()}`,
+        title: `${reportBounds.label} (${now.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')})`,
+        filename: artifacts.htmlFilename,
+        orientation: artifacts.orientation,
+        period: reportPeriod,
+        periodLabel: reportBounds.label,
+        savedAtIso: now.toISOString(),
+        ordersCount: analytics.ordersCount,
+        expensesCount: reportExpenses.length,
+        custodyCount: custodyRecords.length,
+        revenueEgp: analytics.totalRevenueAllEgp,
+        expensesEgp: analytics.totalExpensesAllEgp,
+        netProfitEgp: analytics.netProfitAllEgp,
+        csvContent: artifacts.csvContent,
+        htmlContent: artifacts.html,
+      };
+      const updatedArchive = saveReportToLocalArchive(entry);
+      setSavedReports(updatedArchive);
+
+      const exportRes = await exportTextFile(
+        artifacts.htmlFilename,
+        artifacts.html,
+        'text/html;charset=utf-8',
+        lang
+      );
+
+      setReportSavedToast(true);
+      setReportActionStatus({
+        ok: true,
+        title:
+          lang === 'ar'
+            ? `تم حفظ التقرير باسم: ${artifacts.htmlFilename}`
+            : `Report saved: ${artifacts.htmlFilename}`,
+        detail:
+          lang === 'ar'
+            ? `مكان الحفظ: (1) أرشيف التقارير داخل التطبيق بالأسفل + (2) ${exportRes.locationLabel}`
+            : `Saved to: (1) In-App Reports Archive below + (2) ${exportRes.locationLabel}`,
+      });
+      setTimeout(() => setReportSavedToast(false), 3000);
+    } finally {
+      setBusyReportAction(false);
+    }
+  };
+
+  const handleExportReportCsv = async () => {
+    if (busyReportAction) return;
+    setBusyReportAction(true);
+    try {
+      const now = new Date();
+      const artifacts = buildCurrentReportArtifacts(now);
+      const exportRes = await exportTextFile(
+        artifacts.csvFilename,
+        artifacts.csvContent,
+        'text/csv;charset=utf-8;',
+        lang
+      );
+      setReportActionStatus({
+        ok: exportRes.ok,
+        title:
+          lang === 'ar'
+            ? `تم تصدير ملف البيانات: ${artifacts.csvFilename}`
+            : `Exported CSV: ${artifacts.csvFilename}`,
+        detail: exportRes.locationLabel,
+      });
+    } finally {
+      setBusyReportAction(false);
+    }
+  };
+
+  const handlePrintReport = async (existingEntry?: SavedReportEntry) => {
+    if (busyReportAction) return;
+    setBusyReportAction(true);
+    try {
+      const now = new Date();
+      const jobName = existingEntry?.filename
+        ? existingEntry.filename.replace(/\.html$/i, '')
+        : buildReportTimestampedName(`FRESHLY_Report_${reportPeriod}`, now);
+      const htmlToPrint = existingEntry
+        ? existingEntry.htmlContent
+        : buildCurrentReportArtifacts(now).html;
+      const orientation = existingEntry?.orientation || autoOrientationInfo.orientation;
+
+      const printRes = await printHtmlDocument(
+        htmlToPrint,
+        jobName,
+        lang,
+        'report',
+        orientation
+      );
+      setReportActionStatus({
+        ok: printRes.ok,
+        title:
+          lang === 'ar'
+            ? `جاهز للطباعة / PDF (${jobName})`
+            : `Print / PDF Ready (${jobName})`,
+        detail: printRes.message,
+      });
+    } finally {
+      setBusyReportAction(false);
+    }
+  };
+
+  const handlePrintShiftZReport = async (shift: ShiftReport) => {
+    const now = new Date();
+    const jobName = buildReportTimestampedName(`FRESHLY_ZReport_${shift.shiftNumber}`, now);
+    const html = buildShiftZReportHtml({
+      shift,
+      settings,
+      lang,
+      generatedAt: now,
+    });
+    const res = await printHtmlDocument(html, jobName, lang, 'shift', 'portrait');
+    setReportActionStatus({
+      ok: res.ok,
+      title: jobName,
+      detail: res.message,
+    });
   };
 
   const handleApplyInlineFxRates = async () => {
@@ -2637,19 +2805,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={busyReportAction}
                   onClick={handleSaveReport}
-                  className="min-h-[38px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] flex items-center gap-1.5 hover:bg-sky-100 cursor-pointer"
+                  className="min-h-[38px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0B4F6C] flex items-center gap-1.5 hover:bg-sky-100 disabled:opacity-60 cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{t.saveReport}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    document.body.dataset.printTarget = 'report';
-                    window.print();
-                  }}
-                  className="min-h-[38px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                  disabled={busyReportAction}
+                  onClick={handleExportReportCsv}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-1.5 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV / Excel</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyReportAction}
+                  onClick={() => handlePrintReport()}
+                  className="min-h-[38px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#06283D] disabled:opacity-60 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>{t.exportPdf}</span>
@@ -2662,6 +2838,45 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Auto-orientation & save location summary */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-[#F4FAFC] border border-sky-100 rounded-xl px-3.5 py-2.5 text-[#0B4F6C]">
+              <span className="font-semibold">
+                {lang === 'ar'
+                  ? `توجيه الصفحة التلقائي: ${autoOrientationInfo.reasonAr}`
+                  : `Auto Page Layout: ${autoOrientationInfo.reasonEn}`}
+              </span>
+              <span className="text-slate-600">
+                {lang === 'ar'
+                  ? 'الحفظ: أرشيف التطبيق بالأسفل + مجلد التنزيلات/المستندات باسم التاريخ والوقت'
+                  : 'Saves to: In-App Archive below + Device Downloads/Documents (timestamped filename)'}
+              </span>
+            </div>
+
+            {reportActionStatus && (
+              <div
+                className={`rounded-xl border px-4 py-3 text-xs flex items-start justify-between gap-3 ${
+                  reportActionStatus.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <FileCheck className="w-4 h-4 shrink-0" />
+                    <span>{reportActionStatus.title}</span>
+                  </div>
+                  <div className="text-[11px] opacity-90">{reportActionStatus.detail}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReportActionStatus(null)}
+                  className="text-xs opacity-70 hover:opacity-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
             {reportPeriod === 'custom' && (
               <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-sky-50 text-xs">
@@ -2763,7 +2978,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </div>
                 </div>
               </div>
-              <div className="text-end text-xs text-slate-600 font-mono-tabular space-y-0.5">
+              <div className="text-end text-xs text-slate-600 font-mono-tabular space-y-1">
                 <div>
                   1 USD = {settings.rateEgpPerUsd} EGP · 1 EUR ={' '}
                   {Number(
@@ -2773,7 +2988,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
                 <div>
                   {reportCurrencyMode === 'egp' ? t.convertAllToEgp : t.keepOriginalCurrencies} ·{' '}
-                  {new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}
+                  {new Date().toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}
+                </div>
+                <div className="inline-block px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-[#0B4F6C] font-semibold">
+                  {lang === 'ar'
+                    ? autoOrientationInfo.orientation === 'landscape'
+                      ? 'صفحة بالعرض تلقائياً (Landscape)'
+                      : 'صفحة بالطول تلقائياً (Portrait)'
+                    : autoOrientationInfo.orientation === 'landscape'
+                      ? 'Auto Landscape'
+                      : 'Auto Portrait'}
                 </div>
               </div>
             </div>
@@ -2882,123 +3106,505 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             </div>
 
-            {/* Top Items + Payment Methods */}
+            {/* Zebra-Striped Tables: Top Items + Payment Methods Treasury */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
-                <h4 className="text-sm font-bold text-[#06283D]">Top Menu Items</h4>
-                {analytics.topItems.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-6 text-center">{t.noActiveOrder}</p>
-                ) : (
-                  <div className="space-y-3">
-                    {analytics.topItems.map((it) => {
-                      const maxQty = Math.max(...analytics.topItems.map((x) => x.qty), 1);
-                      const pct = Math.round((it.qty / maxQty) * 100);
-                      return (
-                        <div key={it.name} className="space-y-1">
-                          <div className="flex justify-between text-xs">
-                            <span className="font-medium text-[#06283D]">{it.name}</span>
-                            <span className="tabular-nums text-slate-600">
-                              {it.qty} · {formatMoney(it.rev, reportTargetCurrency, lang)}
-                            </span>
-                          </div>
-                          <div className="h-2 rounded-full bg-sky-50 overflow-hidden">
-                            <div
-                              className="h-full bg-[#0284C7] rounded-full"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-4">
-                <h4 className="text-sm font-bold text-[#06283D]">{t.paymentMethodLabel}</h4>
-                <div className="space-y-2.5 text-xs">
-                  {Object.entries(analytics.paymentBreakdown).map(([method, count]) => (
-                    <div
-                      key={method}
-                      className="flex items-center justify-between p-3 rounded-xl bg-[#F4FAFC] border border-sky-100"
-                    >
-                      <span className="font-medium text-[#06283D]">{method.toUpperCase()}</span>
-                      <span className="font-bold tabular-nums text-[#0B4F6C]">{count}</span>
-                    </div>
-                  ))}
+              <div className="lg:col-span-7 bg-white border border-sky-100 rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-[#06283D]">
+                    {lang === 'ar' ? 'الأصناف الأكثر مبيعاً' : 'Top Menu Items'}
+                  </h4>
+                  <span className="text-xs text-slate-500">{analytics.topItems.length}</span>
                 </div>
-              </div>
-            </div>
-
-            {/* Formatted Order Ledger Table for Reports & Printing */}
-            <div className="bg-white border border-sky-100 rounded-2xl overflow-x-auto">
-              <table className="w-full text-start text-xs">
-                <thead className="bg-[#F4FAFC] border-b border-sky-100 text-slate-600">
-                  <tr>
-                    <th className="py-3 px-4 text-start font-semibold">#</th>
-                    <th className="py-3 px-4 text-start font-semibold">{t.roomLabel}</th>
-                    <th className="py-3 px-4 text-start font-semibold">{t.paymentMethodLabel}</th>
-                    <th className="py-3 px-4 text-end font-semibold">Original</th>
-                    <th className="py-3 px-4 text-end font-semibold">EGP</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-sky-50">
-                  {reportOrders.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-6 text-center text-slate-500">
-                        {t.noActiveOrder}
-                      </td>
-                    </tr>
-                  ) : (
-                    reportOrders.map((o) => (
-                      <tr key={o.id}>
-                        <td className="py-2.5 px-4 font-mono-tabular font-semibold text-[#06283D]">
-                          #{o.orderNumber}
-                        </td>
-                        <td className="py-2.5 px-4">
-                          {t.roomLabel} {o.tableNumber} · {o.customerAlias}
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-600">
-                          {o.paymentMethod.toUpperCase()} ({o.paymentStatus})
-                        </td>
-                        <td className="py-2.5 px-4 text-end font-semibold tabular-nums">
-                          {formatMoney(o.totalAmount, o.currency, lang)}
-                        </td>
-                        <td className="py-2.5 px-4 text-end font-semibold tabular-nums text-[#0B4F6C]">
-                          {formatMoney(convertAmount(o.totalAmount, o.currency, 'EGP', settings), 'EGP', lang)}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-start text-xs border-collapse">
+                    <thead className="bg-[#0B4F6C] text-white">
+                      <tr>
+                        <th className="py-2.5 px-3 text-center font-semibold">#</th>
+                        <th className="py-2.5 px-4 text-start font-semibold">{t.itemCol}</th>
+                        <th className="py-2.5 px-3 text-end font-semibold">
+                          {lang === 'ar' ? 'الكمية' : 'Qty'}
+                        </th>
+                        <th className="py-2.5 px-4 text-end font-semibold">{t.totalRevenue}</th>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody className="divide-y divide-sky-100">
+                      {analytics.topItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-slate-500">
+                            {t.noActiveOrder}
+                          </td>
+                        </tr>
+                      ) : (
+                        analytics.topItems.map((it, idx) => (
+                          <tr
+                            key={it.name}
+                            className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
+                          >
+                            <td className="py-2.5 px-3 text-center font-mono-tabular text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-[#06283D]">{it.name}</td>
+                            <td className="py-2.5 px-3 text-end font-mono-tabular font-semibold">
+                              {it.qty}
+                            </td>
+                            <td className="py-2.5 px-4 text-end font-bold tabular-nums text-[#0B4F6C]">
+                              {formatMoney(it.rev, reportTargetCurrency, lang)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100">
+                  <h4 className="text-sm font-bold text-[#06283D]">{t.paymentMethodLabel}</h4>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-start text-xs border-collapse">
+                    <thead className="bg-[#0B4F6C] text-white">
+                      <tr>
+                        <th className="py-2.5 px-4 text-start font-semibold">
+                          {t.paymentMethodLabel}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold">{t.ordersCount}</th>
+                        <th className="py-2.5 px-4 text-end font-semibold">EGP</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-sky-100">
+                      {(['cash', 'card', 'apple_pay', 'instapay'] as PaymentMethod[]).map((method) => (
+                        <tr
+                          key={method}
+                          className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
+                        >
+                          <td className="py-2.5 px-4 font-semibold text-[#06283D]">
+                            {method.toUpperCase()}
+                          </td>
+                          <td className="py-2.5 px-3 text-end font-mono-tabular">
+                            {analytics.paymentBreakdown[method] || 0}
+                          </td>
+                          <td className="py-2.5 px-4 text-end font-bold tabular-nums text-[#0B4F6C]">
+                            {formatMoney(
+                              analytics.treasuryByPaymentEgp[method] || 0,
+                              'EGP',
+                              lang
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
 
-            {/* Expenses Summary Section inside Printable Report */}
-            {reportExpenses.length > 0 && (
-              <div className="bg-white border border-sky-100 rounded-2xl overflow-x-auto">
-                <div className="px-4 py-3 bg-[#F4FAFC] border-b border-sky-100 text-xs font-bold text-[#06283D]">
-                  {t.tabExpenses} ({reportExpenses.length})
-                </div>
-                <table className="w-full text-start text-xs">
-                  <thead className="bg-sky-50/50 border-b border-sky-100 text-slate-600">
+            {/* Full Formatted Order Ledger Table (Zebra-Striped) */}
+            <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between">
+                <h4 className="text-sm font-bold text-[#06283D]">
+                  {t.tabOrders} ({reportOrders.length})
+                </h4>
+                <span className="text-xs font-bold text-[#0B4F6C] tabular-nums">
+                  {formatMoney(analytics.totalRevenueAllEgp, 'EGP', lang)}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-start text-xs border-collapse">
+                  <thead className="bg-[#0B4F6C] text-white">
                     <tr>
-                      <th className="py-2.5 px-4 text-start font-semibold">{t.expenseDate}</th>
-                      <th className="py-2.5 px-4 text-start font-semibold">{t.expenseTitle}</th>
-                      <th className="py-2.5 px-4 text-end font-semibold">Original</th>
-                      <th className="py-2.5 px-4 text-end font-semibold">EGP</th>
+                      <th className="py-2.5 px-3 text-start font-semibold">#</th>
+                      <th className="py-2.5 px-3 text-start font-semibold">
+                        {lang === 'ar' ? 'التاريخ والوقت' : 'Date & Time'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start font-semibold">{t.roomLabel}</th>
+                      <th className="py-2.5 px-3 text-start font-semibold">
+                        {lang === 'ar' ? 'الأصناف' : 'Items'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start font-semibold">
+                        {t.paymentMethodLabel}
+                      </th>
+                      <th className="py-2.5 px-3 text-end font-semibold">Original</th>
+                      <th className="py-2.5 px-3 text-end font-semibold">EGP</th>
+                      <th className="py-2.5 px-3 text-center font-semibold">
+                        {lang === 'ar' ? 'الحالة' : 'Status'}
+                      </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-sky-50">
-                    {reportExpenses.map((ex) => (
-                      <tr key={`rep_exp_${ex.id}`}>
-                        <td className="py-2 px-4 font-mono-tabular text-slate-500">{ex.date}</td>
-                        <td className="py-2 px-4 font-medium text-[#06283D]">{ex.title}</td>
-                        <td className="py-2 px-4 text-end tabular-nums text-rose-700">
-                          {formatMoney(ex.amount, ex.currency, lang)}
+                  <tbody className="divide-y divide-sky-100">
+                    {reportOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-6 text-center text-slate-500">
+                          {t.noActiveOrder}
                         </td>
-                        <td className="py-2 px-4 text-end tabular-nums font-semibold text-[#0B4F6C]">
-                          {formatMoney(convertAmount(ex.amount, ex.currency, 'EGP', settings), 'EGP', lang)}
+                      </tr>
+                    ) : (
+                      reportOrders.map((o) => (
+                        <tr key={o.id} className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60">
+                          <td className="py-2.5 px-3 font-mono-tabular font-bold text-[#06283D] whitespace-nowrap">
+                            #{o.orderNumber}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono-tabular text-[11px] text-slate-500 whitespace-nowrap">
+                            {new Date(getOrderTimestampMs(o.createdAt)).toLocaleString(
+                              lang === 'ar' ? 'ar-EG' : 'en-US'
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {t.roomLabel} {o.tableNumber} · {o.customerAlias}
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-slate-700 max-w-[260px]">
+                            {o.items.map((it) => `${it.qty}x ${it.name}`).join('، ')}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                            {o.paymentMethod.toUpperCase()} ({o.paymentStatus})
+                          </td>
+                          <td className="py-2.5 px-3 text-end font-semibold tabular-nums whitespace-nowrap">
+                            {formatMoney(o.totalAmount, o.currency, lang)}
+                          </td>
+                          <td className="py-2.5 px-3 text-end font-bold tabular-nums text-[#0B4F6C] whitespace-nowrap">
+                            {formatMoney(
+                              convertAmount(o.totalAmount, o.currency, 'EGP', settings),
+                              'EGP',
+                              lang
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <span className="inline-block px-2 py-0.5 rounded-md bg-sky-100 text-[#0B4F6C] font-semibold text-[10px]">
+                              {o.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  {reportOrders.length > 0 && (
+                    <tfoot className="bg-sky-100/90 border-t-2 border-sky-200 font-bold text-[#06283D]">
+                      <tr>
+                        <td colSpan={6} className="py-2.5 px-3">
+                          {t.totalRevenue} ({reportOrders.length} {t.ordersCount})
+                        </td>
+                        <td className="py-2.5 px-3 text-end tabular-nums text-[#0B4F6C]">
+                          {formatMoney(analytics.totalRevenueAllEgp, 'EGP', lang)}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
+
+            {/* Expenses Summary Section inside Printable Report (Zebra-Striped) */}
+            {reportExpenses.length > 0 && (
+              <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between text-xs font-bold text-[#06283D]">
+                  <span>
+                    {t.tabExpenses} ({reportExpenses.length})
+                  </span>
+                  <span className="text-rose-700 tabular-nums">
+                    {formatMoney(analytics.totalExpensesAllEgp, 'EGP', lang)}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-start text-xs border-collapse">
+                    <thead className="bg-[#0B4F6C] text-white">
+                      <tr>
+                        <th className="py-2.5 px-3 text-start font-semibold">{t.expenseDate}</th>
+                        <th className="py-2.5 px-3 text-start font-semibold">{t.expenseTitle}</th>
+                        <th className="py-2.5 px-3 text-start font-semibold">
+                          {lang === 'ar' ? 'التصنيف' : 'Category'}
+                        </th>
+                        <th className="py-2.5 px-3 text-start font-semibold">{t.orderNotes}</th>
+                        <th className="py-2.5 px-3 text-end font-semibold">Original</th>
+                        <th className="py-2.5 px-3 text-end font-semibold">EGP</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-sky-100">
+                      {reportExpenses.map((ex) => (
+                        <tr
+                          key={`rep_exp_${ex.id}`}
+                          className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
+                        >
+                          <td className="py-2.5 px-3 font-mono-tabular text-slate-500 whitespace-nowrap">
+                            {ex.date}
+                          </td>
+                          <td className="py-2.5 px-3 font-semibold text-[#06283D]">{ex.title}</td>
+                          <td className="py-2.5 px-3 text-slate-600">{ex.category}</td>
+                          <td className="py-2.5 px-3 text-slate-500 text-[11px]">
+                            {ex.notes || '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-end tabular-nums text-rose-700 whitespace-nowrap">
+                            {formatMoney(ex.amount, ex.currency, lang)}
+                          </td>
+                          <td className="py-2.5 px-3 text-end tabular-nums font-bold text-[#0B4F6C] whitespace-nowrap">
+                            {formatMoney(
+                              convertAmount(ex.amount, ex.currency, 'EGP', settings),
+                              'EGP',
+                              lang
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Custody Summary inside Printable Report (Zebra-Striped) */}
+            {custodyRecords.length > 0 && (
+              <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 bg-[#F4FAFC] border-b border-sky-100 flex items-center justify-between text-xs font-bold text-[#06283D]">
+                  <span>
+                    {t.tabCustody} ({custodyRecords.length})
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-start text-xs border-collapse">
+                    <thead className="bg-[#0B4F6C] text-white">
+                      <tr>
+                        <th className="py-2.5 px-3 text-start font-semibold">{t.expenseDate}</th>
+                        <th className="py-2.5 px-3 text-start font-semibold">
+                          {lang === 'ar' ? 'المستلم' : 'Holder'}
+                        </th>
+                        <th className="py-2.5 px-3 text-start font-semibold">
+                          {lang === 'ar' ? 'البيان' : 'Purpose'}
+                        </th>
+                        <th className="py-2.5 px-3 text-center font-semibold">
+                          {lang === 'ar' ? 'الحالة' : 'Status'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold">
+                          {lang === 'ar' ? 'المبلغ' : 'Amount'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold">
+                          {lang === 'ar' ? 'المتبقي EGP' : 'Remaining EGP'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-sky-100">
+                      {custodyRecords.map((c) => {
+                        const remEgp = convertAmount(
+                          Math.max(0, c.amount - c.spentAmount),
+                          c.currency,
+                          'EGP',
+                          settings
+                        );
+                        return (
+                          <tr
+                            key={`rep_cus_${c.id}`}
+                            className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
+                          >
+                            <td className="py-2.5 px-3 font-mono-tabular text-slate-500">{c.date}</td>
+                            <td className="py-2.5 px-3 font-semibold text-[#06283D]">
+                              {c.holderName}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600">
+                              {c.title}
+                              {c.notes ? ` · ${c.notes}` : ''}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">{c.status}</td>
+                            <td className="py-2.5 px-3 text-end tabular-nums">
+                              {formatMoney(c.amount, c.currency, lang)}
+                            </td>
+                            <td className="py-2.5 px-3 text-end tabular-nums font-bold text-[#0B4F6C]">
+                              {formatMoney(remEgp, 'EGP', lang)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Low Stock Inventory Alerts inside Report (Zebra-Striped) */}
+            {analytics.lowStockItems.length > 0 && (
+              <div className="bg-white border border-sky-100 rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 text-xs font-bold text-amber-900">
+                  {t.lowStockAlert} ({analytics.lowStockItems.length})
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-start text-xs border-collapse">
+                    <thead className="bg-[#0B4F6C] text-white">
+                      <tr>
+                        <th className="py-2.5 px-3 text-start font-semibold">{t.itemCol}</th>
+                        <th className="py-2.5 px-3 text-start font-semibold">SKU</th>
+                        <th className="py-2.5 px-3 text-end font-semibold">
+                          {lang === 'ar' ? 'الرصيد الحالي' : 'In Stock'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold">
+                          {lang === 'ar' ? 'الحد الأدنى' : 'Min Threshold'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-sky-100">
+                      {analytics.lowStockItems.map((iv) => (
+                        <tr
+                          key={`rep_inv_${iv.id}`}
+                          className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
+                        >
+                          <td className="py-2.5 px-3 font-semibold text-[#06283D]">
+                            {lang === 'ar' ? iv.nameAr : iv.nameEn}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono-tabular text-slate-500">{iv.sku}</td>
+                          <td className="py-2.5 px-3 text-end font-bold text-rose-700 tabular-nums">
+                            {iv.quantity} {iv.unit}
+                          </td>
+                          <td className="py-2.5 px-3 text-end tabular-nums text-slate-600">
+                            {iv.minThreshold} {iv.unit}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Saved Reports Archive Section (In-App Location + Re-print / Download) */}
+          <div className="no-print bg-white border border-sky-100 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-100 pb-3">
+              <div>
+                <h4 className="text-sm font-bold text-[#06283D] flex items-center gap-2">
+                  <Archive className="w-4 h-4 text-[#0284C7]" />
+                  <span>
+                    {lang === 'ar'
+                      ? `أرشيف التقارير المحفوظة داخل التطبيق (${savedReports.length})`
+                      : `In-App Saved Reports Archive (${savedReports.length})`}
+                  </span>
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {lang === 'ar'
+                    ? 'يحفظ التطبيق التقارير في الأرشيف المحلي هنا + يصدرها بملف يحمل تاريخ ووقت الحفظ إلى مجلد التنزيلات (Downloads) أو Documents/FRESHLY-Reports على الهاتف.'
+                    : 'Reports are stored in this local app archive AND exported with a timestamped filename to Downloads or Documents/FRESHLY-Reports.'}
+                </p>
+              </div>
+            </div>
+
+            {savedReports.length === 0 ? (
+              <p className="text-xs text-slate-500 py-5 text-center">
+                {lang === 'ar'
+                  ? 'لا توجد تقارير محفوظة بعد. اضغط "حفظ التقرير" لحفظ نسخة مؤرخة بالتاريخ والوقت وإتاحتها للطباعة والتنزيل في أي وقت.'
+                  : 'No saved reports yet. Click "Save Report" to archive a timestamped snapshot.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-sky-100">
+                <table className="w-full text-start text-xs border-collapse">
+                  <thead className="bg-[#0B4F6C] text-white">
+                    <tr>
+                      <th className="py-2.5 px-3 text-start font-semibold">
+                        {lang === 'ar' ? 'اسم الملف (التاريخ والوقت)' : 'Filename & Timestamp'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start font-semibold">
+                        {lang === 'ar' ? 'الفترة' : 'Period'}
+                      </th>
+                      <th className="py-2.5 px-3 text-end font-semibold">{t.ordersCount}</th>
+                      <th className="py-2.5 px-3 text-end font-semibold">{t.totalRevenue}</th>
+                      <th className="py-2.5 px-3 text-end font-semibold">{t.netProfit}</th>
+                      <th className="py-2.5 px-3 text-end font-semibold">
+                        {lang === 'ar' ? 'إجراءات' : 'Actions'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sky-100">
+                    {savedReports.map((entry) => (
+                      <tr
+                        key={entry.id}
+                        className="odd:bg-white even:bg-sky-50/85 hover:bg-sky-100/60"
+                      >
+                        <td className="py-2.5 px-3">
+                          <div className="font-mono-tabular font-bold text-[#06283D] text-[11px]">
+                            {entry.filename || `${buildReportTimestampedName(`FRESHLY_Report_${entry.period}`, new Date(entry.savedAtIso))}.html`}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {new Date(entry.savedAtIso).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}
+                            {entry.orientation
+                              ? ` · ${
+                                  entry.orientation === 'landscape'
+                                    ? lang === 'ar'
+                                      ? 'بالعرض'
+                                      : 'Landscape'
+                                    : lang === 'ar'
+                                      ? 'بالطول'
+                                      : 'Portrait'
+                                }`
+                              : ''}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-[#0B4F6C]">{entry.periodLabel}</td>
+                        <td className="py-2.5 px-3 text-end font-mono-tabular">{entry.ordersCount}</td>
+                        <td className="py-2.5 px-3 text-end font-bold tabular-nums">
+                          {formatMoney(entry.revenueEgp, 'EGP', lang)}
+                        </td>
+                        <td className="py-2.5 px-3 text-end font-bold tabular-nums text-emerald-700">
+                          {formatMoney(entry.netProfitEgp, 'EGP', lang)}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintReport(entry)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#0B4F6C] text-white text-[11px] font-semibold flex items-center gap-1 hover:bg-[#06283D] cursor-pointer"
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>{lang === 'ar' ? 'طباعة' : 'Print'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const fn =
+                                  entry.filename ||
+                                  `${buildReportTimestampedName(`FRESHLY_Report_${entry.period}`, new Date(entry.savedAtIso))}.html`;
+                                const res = await exportTextFile(
+                                  fn,
+                                  entry.htmlContent,
+                                  'text/html;charset=utf-8',
+                                  lang
+                                );
+                                setReportActionStatus({
+                                  ok: res.ok,
+                                  title: fn,
+                                  detail: res.locationLabel,
+                                });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[#0B4F6C] text-[11px] font-semibold flex items-center gap-1 hover:bg-sky-100 cursor-pointer"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>HTML</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const base = (entry.filename || entry.id).replace(/\.html$/i, '');
+                                const fn = `${base}.csv`;
+                                const res = await exportTextFile(
+                                  fn,
+                                  entry.csvContent,
+                                  'text/csv;charset=utf-8;',
+                                  lang
+                                );
+                                setReportActionStatus({
+                                  ok: res.ok,
+                                  title: fn,
+                                  detail: res.locationLabel,
+                                });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold hover:bg-emerald-100 cursor-pointer"
+                            >
+                              CSV
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSavedReports(deleteSavedReportFromArchive(entry.id))}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              aria-label="Delete saved report"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -4423,10 +5029,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   {previewShift && (
                     <button
                       type="button"
-                      onClick={() => {
-                        document.body.dataset.printTarget = 'shift';
-                        window.print();
-                      }}
+                      onClick={() => handlePrintShiftZReport(previewShift)}
                       className="min-h-[38px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" />
@@ -4548,27 +5151,39 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                  <div className="p-4 rounded-xl border border-sky-100 space-y-2">
-                    <div className="font-bold text-[#06283D]">Currency Totals</div>
-                    {(['EGP', 'EUR', 'USD'] as const).map((c) => (
-                      <div key={c} className="flex justify-between">
-                        <span className="text-slate-600">{c}</span>
-                        <span className="font-bold tabular-nums">
-                          {formatMoney(previewShift.totalsByCurrency?.[c] || 0, c, lang)}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="rounded-xl border border-sky-100 overflow-hidden">
+                    <div className="px-4 py-2.5 bg-[#F4FAFC] border-b border-sky-100 font-bold text-[#06283D]">
+                      Currency Totals
+                    </div>
+                    <table className="w-full text-start text-xs border-collapse">
+                      <tbody>
+                        {(['EGP', 'EUR', 'USD'] as const).map((c) => (
+                          <tr key={c} className="odd:bg-white even:bg-sky-50/85">
+                            <td className="py-2 px-4 text-slate-600 font-medium">{c}</td>
+                            <td className="py-2 px-4 text-end font-bold tabular-nums text-[#06283D]">
+                              {formatMoney(previewShift.totalsByCurrency?.[c] || 0, c, lang)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                  <div className="p-4 rounded-xl border border-sky-100 space-y-2">
-                    <div className="font-bold text-[#06283D]">{t.paymentMethodLabel} (EGP Eq.)</div>
-                    {(['cash', 'card', 'apple_pay', 'instapay'] as const).map((pm) => (
-                      <div key={pm} className="flex justify-between">
-                        <span className="text-slate-600">{pm.toUpperCase()}</span>
-                        <span className="font-bold tabular-nums">
-                          {formatMoney(previewShift.totalsByPayment?.[pm] || 0, 'EGP', lang)}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="rounded-xl border border-sky-100 overflow-hidden">
+                    <div className="px-4 py-2.5 bg-[#F4FAFC] border-b border-sky-100 font-bold text-[#06283D]">
+                      {t.paymentMethodLabel} (EGP Eq.)
+                    </div>
+                    <table className="w-full text-start text-xs border-collapse">
+                      <tbody>
+                        {(['cash', 'card', 'apple_pay', 'instapay'] as const).map((pm) => (
+                          <tr key={pm} className="odd:bg-white even:bg-sky-50/85">
+                            <td className="py-2 px-4 text-slate-600 font-medium">{pm.toUpperCase()}</td>
+                            <td className="py-2 px-4 text-end font-bold tabular-nums text-[#0B4F6C]">
+                              {formatMoney(previewShift.totalsByPayment?.[pm] || 0, 'EGP', lang)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               </div>

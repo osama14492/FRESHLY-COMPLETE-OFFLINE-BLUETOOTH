@@ -33,7 +33,19 @@
 
 /* Scoped Print Targets: Thermal Receipt, Formatted Sales Report, and Single QR Card */
 @media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .no-print {
+    display: none !important;
+  }
+
+  body[data-print-target="receipt"] > *:not(#root),
+  body[data-print-target="report"] > *:not(#root),
+  body[data-print-target="qr"] > *:not(#root),
+  body[data-print-target="shift"] > *:not(#root) {
     display: none !important;
   }
 
@@ -73,7 +85,7 @@
     left: 0 !important;
     top: 0 !important;
     width: 100% !important;
-    padding: 12mm !important;
+    padding: 10mm !important;
     margin: 0 !important;
     background: #ffffff !important;
     color: #06283D !important;
@@ -109,7 +121,7 @@
     left: 0 !important;
     top: 0 !important;
     width: 100% !important;
-    padding: 12mm !important;
+    padding: 10mm !important;
     margin: 0 !important;
     background: #ffffff !important;
     color: #06283D !important;

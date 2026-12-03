@@ -7,6 +7,7 @@ import { TRANSLATIONS } from '../i18n/translations';
 import { CoastalLogo } from './CoastalLogo';
 import { printEscPosBluetooth, printEscPosUsbSerial } from '../utils/thermalEscPos';
 import { getOrderTrackingBaseUrl } from '../utils/capacitorBridge';
+import { buildThermalReceiptHtml, printHtmlDocument } from '../utils/reportPrintAndExport';
 
 interface ThermalReceiptModalProps {
   order: CafeOrder | null;
@@ -31,10 +32,11 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
   const equivalents = getAllCurrencyEquivalents(order.totalAmount, order.currency, settings);
   const trackingUrl = `${getOrderTrackingBaseUrl()}?track=${encodeURIComponent(order.id)}`;
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     document.documentElement.style.setProperty('--thermal-width', settings.thermalWidth);
-    document.body.dataset.printTarget = 'receipt';
-    window.print();
+    const html = buildThermalReceiptHtml(order, settings, lang);
+    const res = await printHtmlDocument(html, `Receipt_${order.orderNumber}`, lang, 'receipt');
+    setEscPosStatus({ ok: res.ok, message: res.message });
   };
 
   const handleBluetoothPrint = async () => {

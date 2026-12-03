@@ -1,4 +1,4 @@
-import { CafeOrder, CafeSettings } from '../types/cafe';
+import { CafeOrder, CafeSettings, ShiftReport } from '../types/cafe';
 import { getAllCurrencyEquivalents } from './currency';
 
 const ESC = 0x1b;
@@ -112,15 +112,48 @@ interface BluetoothNavigator extends Navigator {
   };
 }
 
-export async function printEscPosBluetooth(
-  order: CafeOrder,
-  settings: CafeSettings
-): Promise<{ ok: boolean; message: string }> {
+export function buildEscPosZReportBytes(shift: ShiftReport, settings: CafeSettings): Uint8Array {
+  const cols = settings.thermalWidth === '58mm' ? 32 : 48;
+  const sep = '-'.repeat(cols);
+  const bytes: number[] = [];
+
+  bytes.push(ESC, 0x40);
+  bytes.push(ESC, 0x61, 0x01);
+  bytes.push(ESC, 0x45, 0x01);
+  bytes.push(GS, 0x21, 0x11);
+  bytes.push(...encodeAsciiLine(settings.cafeName || 'FRESHLY'));
+  bytes.push(GS, 0x21, 0x00);
+  bytes.push(...encodeAsciiLine(`Z-REPORT ${shift.shiftNumber}`));
+  bytes.push(ESC, 0x45, 0x00);
+  bytes.push(...encodeAsciiLine(`Status: ${shift.status.toUpperCase()} | Orders: ${shift.totalOrders}`));
+  bytes.push(ESC, 0x61, 0x00);
+  bytes.push(...encodeAsciiLine(sep));
+  bytes.push(...encodeAsciiLine(padTwoCol('Opening Cash', `${shift.openingCashEgp.toFixed(2)} EGP`, cols)));
+  bytes.push(...encodeAsciiLine(padTwoCol('Expected Cash', `${shift.expectedCashEgp.toFixed(2)} EGP`, cols)));
+  bytes.push(...encodeAsciiLine(padTwoCol('Closing Cash', `${shift.closingCashEgp.toFixed(2)} EGP`, cols)));
+  bytes.push(...encodeAsciiLine(padTwoCol('Variance', `${shift.varianceEgp.toFixed(2)} EGP`, cols)));
+  bytes.push(...encodeAsciiLine(sep));
+  bytes.push(...encodeAsciiLine(padTwoCol('Sales EGP', `${(shift.totalsByCurrency?.EGP || 0).toFixed(2)}`, cols)));
+  bytes.push(...encodeAsciiLine(padTwoCol('Sales EUR', `${(shift.totalsByCurrency?.EUR || 0).toFixed(2)}`, cols)));
+  bytes.push(...encodeAsciiLine(padTwoCol('Sales USD', `${(shift.totalsByCurrency?.USD || 0).toFixed(2)}`, cols)));
+  bytes.push(ESC, 0x45, 0x01);
+  bytes.push(...encodeAsciiLine(padTwoCol('TOTAL (EGP)', `${(shift.totalConvertedEgp || 0).toFixed(2)} EGP`, cols)));
+  bytes.push(ESC, 0x45, 0x00);
+  bytes.push(...encodeAsciiLine(sep));
+  bytes.push(...encodeAsciiLine(`Opened by: ${shift.openedBy}`));
+  if (shift.closedBy) bytes.push(...encodeAsciiLine(`Closed by: ${shift.closedBy}`));
+  if (shift.notes) bytes.push(...encodeAsciiLine(`Notes: ${shift.notes}`));
+  bytes.push(0x0a, 0x0a, 0x0a);
+  bytes.push(GS, 0x56, 0x42, 0x00);
+  return new Uint8Array(bytes);
+}
+
+async function sendBytesBluetooth(data: Uint8Array, okMsg: string): Promise<{ ok: boolean; message: string }> {
   const nav = navigator as BluetoothNavigator;
   if (!nav.bluetooth) {
     return {
       ok: false,
-      message: 'Web Bluetooth is not available in this browser; use Chrome on Android/Desktop or Thermal Print.',
+      message: 'Web Bluetooth is not available in this browser; use Chrome on Android/Desktop or System Print.',
     };
   }
   try {
@@ -136,7 +169,6 @@ export async function printEscPosBluetooth(
       return { ok: false, message: 'Could not connect to Bluetooth GATT printer.' };
     }
     const services = await server.getPrimaryServices();
-    const data = buildEscPosReceiptBytes(order, settings);
     for (const svc of services) {
       const chars = await svc.getCharacteristics();
       const writable = chars.find((c) => c.properties.write || c.properties.writeWithoutResponse);
@@ -145,7 +177,7 @@ export async function printEscPosBluetooth(
         for (let i = 0; i < data.length; i += chunkSize) {
           await writable.writeValue(data.slice(i, i + chunkSize));
         }
-        return { ok: true, message: 'Printed via Bluetooth ESC/POS' };
+        return { ok: true, message: okMsg };
       }
     }
     return { ok: false, message: 'No writable print characteristic found on Bluetooth device.' };
@@ -157,15 +189,12 @@ export async function printEscPosBluetooth(
   }
 }
 
-export async function printEscPosUsbSerial(
-  order: CafeOrder,
-  settings: CafeSettings
-): Promise<{ ok: boolean; message: string }> {
+async function sendBytesUsbSerial(data: Uint8Array, okMsg: string): Promise<{ ok: boolean; message: string }> {
   const nav = navigator as BluetoothNavigator;
   if (!nav.serial) {
     return {
       ok: false,
-      message: 'Web Serial USB is not available in this browser; use Chrome/Edge or Thermal Print.',
+      message: 'Web Serial USB is not available in this browser; use Chrome/Edge or System Print.',
     };
   }
   try {
@@ -176,15 +205,42 @@ export async function printEscPosUsbSerial(
       await port.close();
       return { ok: false, message: 'USB Serial port is not writable.' };
     }
-    const data = buildEscPosReceiptBytes(order, settings);
     await writer.write(data);
     writer.releaseLock();
     await port.close();
-    return { ok: true, message: 'Printed via USB Serial ESC/POS' };
+    return { ok: true, message: okMsg };
   } catch (err) {
     return {
       ok: false,
       message: err instanceof Error ? err.message : 'USB print cancelled.',
     };
   }
+}
+
+export async function printEscPosBluetooth(
+  order: CafeOrder,
+  settings: CafeSettings
+): Promise<{ ok: boolean; message: string }> {
+  return sendBytesBluetooth(buildEscPosReceiptBytes(order, settings), 'Printed via Bluetooth ESC/POS');
+}
+
+export async function printEscPosUsbSerial(
+  order: CafeOrder,
+  settings: CafeSettings
+): Promise<{ ok: boolean; message: string }> {
+  return sendBytesUsbSerial(buildEscPosReceiptBytes(order, settings), 'Printed via USB Serial ESC/POS');
+}
+
+export async function printEscPosZReportBluetooth(
+  shift: ShiftReport,
+  settings: CafeSettings
+): Promise<{ ok: boolean; message: string }> {
+  return sendBytesBluetooth(buildEscPosZReportBytes(shift, settings), 'Z-Report printed via Bluetooth ESC/POS');
+}
+
+export async function printEscPosZReportUsbSerial(
+  shift: ShiftReport,
+  settings: CafeSettings
+): Promise<{ ok: boolean; message: string }> {
+  return sendBytesUsbSerial(buildEscPosZReportBytes(shift, settings), 'Z-Report printed via USB Serial ESC/POS');
 }
