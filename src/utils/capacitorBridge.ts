@@ -95,6 +95,8 @@ function getCap(): CapacitorWindow['Capacitor'] | undefined {
 export const PUBLIC_STOREFRONT_ORIGIN =
   'https://ais-pre-j5zq7w5wz27pohzctxhsfr-549757089254.europe-west2.run.app';
 
+export const PRINTED_MENU_QR_URL = 'https://osama14492.github.io/FRESHLY-MENU-/';
+
 export function isCapacitorNative(): boolean {
   try {
     const cap = getCap();
@@ -110,7 +112,23 @@ export function getPublicAppOrigin(): string {
   if (isCapacitorNative() || origin.includes('://localhost') || origin.startsWith('capacitor://')) {
     return PUBLIC_STOREFRONT_ORIGIN;
   }
-  return origin;
+  const base = import.meta.env.BASE_URL || '/';
+  const trimmedBase = base === '/' ? '' : base.replace(/\/$/, '');
+  return `${origin}${trimmedBase}`;
+}
+
+export function getCustomerMenuQrUrl(): string {
+  return PRINTED_MENU_QR_URL;
+}
+
+export function getOrderTrackingBaseUrl(): string {
+  if (typeof window === 'undefined') return PRINTED_MENU_QR_URL;
+  const origin = window.location.origin;
+  if (isCapacitorNative() || origin.includes('://localhost') || origin.startsWith('capacitor://')) {
+    return PRINTED_MENU_QR_URL;
+  }
+  const base = import.meta.env.BASE_URL || '/';
+  return `${origin}${base.endsWith('/') ? base : `${base}/`}`;
 }
 
 export function syncNativeStatusBar(primaryHex: string): void {

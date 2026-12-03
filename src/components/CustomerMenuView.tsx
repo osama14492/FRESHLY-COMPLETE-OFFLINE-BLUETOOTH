@@ -39,10 +39,10 @@ import {
 } from '../data/seedData';
 import { TRANSLATIONS } from '../i18n/translations';
 import { formatMoney, getAllCurrencyEquivalents, getItemPriceInCurrency } from '../utils/currency';
-import { getCategoryName, getDealTitle, getItemDesc, getItemName } from './LocalizedHelper';
+import { getCategoryName, getDealTitle, getItemDesc, getItemName, resolveAssetUrl } from './LocalizedHelper';
 import { CoastalLogo } from './CoastalLogo';
 import { getAppTheme } from '../constants/themes';
-import { getPublicAppOrigin } from '../utils/capacitorBridge';
+import { getCustomerMenuQrUrl } from '../utils/capacitorBridge';
 
 interface CustomerMenuViewProps {
   lang: Language;
@@ -135,7 +135,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   const [roomErr, setRoomErr] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
-  const menuQrUrl = `${getPublicAppOrigin()}/`;
+  const menuQrUrl = getCustomerMenuQrUrl();
 
   // Tracker lookup state
   const [lookupInput, setLookupInput] = useState('');
@@ -504,7 +504,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
       {/* 1. Luxury Hero Banner */}
       <section className={`relative overflow-hidden border-b-2 ${theme.headerBorderClass} ${theme.headerBgClass}`}>
         <img
-          src={YACHT_HERO_IMAGE_PATH}
+          src={resolveAssetUrl(YACHT_HERO_IMAGE_PATH)}
           alt={settings.cafeName}
           decoding="async"
           className="absolute inset-0 w-full h-full object-cover object-center"
@@ -627,7 +627,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
       {/* 2. TODAY'S OFFERS FIRST IN MENU WITH DATE */}
       <section className={`relative overflow-hidden border-b ${theme.surfaceBorderClass}`}>
         <img
-          src={OCEAN_BACKDROP_IMAGE_PATH}
+          src={resolveAssetUrl(OCEAN_BACKDROP_IMAGE_PATH)}
           alt=""
           aria-hidden="true"
           loading="lazy"
@@ -683,7 +683,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   >
                     {item.imageUrl && (
                       <img
-                        src={item.imageUrl}
+                        src={resolveAssetUrl(item.imageUrl)}
                         alt={getItemName(item, lang)}
                         loading="lazy"
                         decoding="async"
@@ -755,7 +755,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
           >
             <div className="aspect-[4/3] w-full overflow-hidden bg-sky-100">
               <img
-                src={YACHT_HERO_IMAGE_PATH}
+                src={resolveAssetUrl(YACHT_HERO_IMAGE_PATH)}
                 alt={t.allDrinksCard}
                 decoding="async"
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -792,7 +792,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
               >
                 <div className={`aspect-[4/3] w-full overflow-hidden ${theme.surfaceSoftBgClass}`}>
                   <img
-                    src={catThumb}
+                    src={resolveAssetUrl(catThumb)}
                     alt={getCategoryName(cat, lang)}
                     loading="lazy"
                     decoding="async"
@@ -863,7 +863,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                   >
                     {item.imageUrl ? (
                       <img
-                        src={item.imageUrl}
+                        src={resolveAssetUrl(item.imageUrl)}
                         alt={getItemName(item, lang)}
                         loading="lazy"
                         decoding="async"
@@ -989,7 +989,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
           <div className="w-full max-w-2xl bg-white rounded-3xl border-2 border-sky-200 shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col">
             <div className="relative h-56 sm:h-64 bg-sky-100 shrink-0">
               <img
-                src={selectedItem.imageUrl}
+                src={resolveAssetUrl(selectedItem.imageUrl)}
                 alt={getItemName(selectedItem, lang)}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"

@@ -80,7 +80,7 @@ import {
 import { TRANSLATIONS } from '../i18n/translations';
 import { convertAmount, formatMoney, getAllCurrencyEquivalents } from '../utils/currency';
 import { CoastalLogo, LOGO_PALETTES } from './CoastalLogo';
-import { getCategoryName, getDealTitle, getItemName } from './LocalizedHelper';
+import { getCategoryName, getDealTitle, getItemName, resolveAssetUrl } from './LocalizedHelper';
 import {
   ORDER_ALERT_TONES,
   playOrderAlertChime,
@@ -99,6 +99,7 @@ import {
 import { APP_THEMES, getAppTheme, getThemeDisplayName } from '../constants/themes';
 import {
   ensureNativeNotificationChannel,
+  getCustomerMenuQrUrl,
   getPublicAppOrigin,
   isCapacitorNative,
   startNativeBackgroundMonitor,
@@ -760,6 +761,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedWorkflow, setCopiedWorkflow] = useState(false);
   const [notifTestResult, setNotifTestResult] = useState<string | null>(null);
+  const [bridgeTargetUrl, setBridgeTargetUrl] = useState<string>(() => {
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) {
+      const seg = window.location.pathname.split('/').filter(Boolean)[0];
+      if (seg && seg !== 'FRESHLY-MENU-') {
+        return `https://${window.location.hostname}/${seg}/`;
+      }
+    }
+    return 'https://osama14492.github.io/Freshly-App-AI-Studio-/';
+  });
+  const [copiedBridgeHtml, setCopiedBridgeHtml] = useState(false);
   const activeTheme = useMemo(() => getAppTheme(settingsDraft.appTheme || settings.appTheme), [settingsDraft.appTheme, settings.appTheme]);
 
   const handleDownloadApkBundle = () => {
@@ -1184,7 +1195,55 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     );
   }
 
-  const qrUrl = `${getPublicAppOrigin()}/`;
+  const qrUrl = getCustomerMenuQrUrl();
+
+  const buildMenuBridgeHtml = (targetRaw: string): string => {
+    const cleanTarget = (targetRaw.trim() || 'https://osama14492.github.io/Freshly-App-AI-Studio-/').replace(/["<>\\]/g, '');
+    return `<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FRESHLY · Premier Beveridge Co Menu</title>
+    <script>
+      (function () {
+        var targetBase = "${cleanTarget}";
+        try {
+          var target = new URL(targetBase);
+          var incoming = new URLSearchParams(window.location.search);
+          incoming.forEach(function (val, key) {
+            target.searchParams.set(key, val);
+          });
+          window.location.replace(target.toString());
+        } catch (e) {
+          window.location.replace(targetBase + (window.location.search || ""));
+        }
+      })();
+    </script>
+    <style>
+      body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #05384C; color: #fff; min-height: 100vh; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+      .card { max-width: 360px; background: rgba(255,255,255,0.08); border: 1px solid rgba(245,210,122,0.4); border-radius: 20px; padding: 28px; }
+      h1 { margin: 0 0 8px; font-size: 26px; color: #F5D27A; letter-spacing: 0.04em; }
+      p { margin: 0 0 18px; font-size: 14px; color: #E0F2FE; line-height: 1.7; }
+      a { display: inline-block; padding: 12px 22px; border-radius: 12px; background: #F5D27A; color: #05384C; font-weight: 700; text-decoration: none; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>FRESHLY</h1>
+      <p>جاري تحويلك الآن إلى المنيو المباشر...<br />Opening live menu...</p>
+      <a id="go" href="${cleanTarget}">فتح المنيو الآن · Open Menu</a>
+    </div>
+    <script>
+      try {
+        var el = document.getElementById("go");
+        if (el) el.href = "${cleanTarget}" + (window.location.search || "");
+      } catch (e) {}
+    </script>
+  </body>
+</html>
+`;
+  };
 
   const handleDownloadQrCard = async () => {
     const canvas = qrCanvasWrapperRef.current?.querySelector('canvas');
@@ -1207,7 +1266,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     ctx.roundRect(36, 36, 448, 628, 28);
     ctx.fill();
 
-    const effectiveQrLogo = settingsDraft.qrLogoUrl || settingsDraft.logoUrl || '';
+    const effectiveQrLogo = resolveAssetUrl(settingsDraft.qrLogoUrl || settingsDraft.logoUrl || '');
     let topOffset = 104;
     if (effectiveQrLogo.trim()) {
       try {
@@ -2103,7 +2162,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     >
                       <div className="aspect-[4/3] bg-sky-50 relative overflow-hidden">
                         <img
-                          src={previewImg}
+                          src={resolveAssetUrl(previewImg)}
                           alt={getCategoryName(cat, lang)}
                           loading="lazy"
                           referrerPolicy="no-referrer"
@@ -2194,7 +2253,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     <div>
                       <div className="aspect-[4/3] bg-sky-50 relative">
                         <img
-                          src={item.imageUrl}
+                          src={resolveAssetUrl(item.imageUrl)}
                           alt={getItemName(item, lang)}
                           loading="lazy"
                           referrerPolicy="no-referrer"
@@ -2927,24 +2986,109 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </button>
             </div>
 
-            {/* Attached Printed Customer Menu QR Reference */}
-            <div className="p-4 rounded-2xl bg-[#F4FAFC] border border-sky-100 flex items-center gap-4">
-              <img
-                src={ORIGINAL_QR_IMAGE_PATH}
-                alt="Original Customer Menu QR"
-                referrerPolicy="no-referrer"
-                className="w-20 h-20 rounded-xl object-cover border border-sky-200 shrink-0"
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-[#06283D]">
-                  Attached Printed Customer Menu QR
+            {/* Pre-Printed Table QR Linking & GitHub Pages Bridge */}
+            <div className="p-4 rounded-2xl bg-[#F4FAFC] border border-sky-200 space-y-3">
+              <div className="flex items-center gap-3.5">
+                <img
+                  src={resolveAssetUrl(ORIGINAL_QR_IMAGE_PATH)}
+                  alt="Original Customer Menu QR"
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 rounded-xl object-cover border border-sky-200 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-extrabold text-[#06283D]">
+                    {lang === 'ar'
+                      ? 'ربط الباركود المطبوع على الترابيزات (FRESHLY-MENU-)'
+                      : 'Pre-Printed Table QR Link (FRESHLY-MENU-)'}
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-[#0284C7] break-all mt-0.5" dir="ltr">
+                    {ORIGINAL_QR_URL}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                    {lang === 'ar'
+                      ? `جميع الأقسام (${categories.length}) والأصناف (${items.length}) بالأسعار المحدثة والطلبات المباشرة مرتبطة بقاعدة البيانات بدون تسجيل دخول للعميل.`
+                      : `All ${categories.length} sections and ${items.length} items with live prices & instant kitchen orders (no customer login required).`}
+                  </p>
                 </div>
-                <div className="text-[11px] font-mono-tabular text-[#0284C7] truncate mt-0.5">
-                  {ORIGINAL_QR_URL}
-                </div>
-                <p className="text-[11px] text-slate-600 mt-1">
-                  All {categories.length} sections and {items.length} items with original EGP/USD/EUR pricing synced.
+              </div>
+
+              <div className="pt-2 border-t border-sky-200/80 space-y-2.5">
+                <p className="text-[11px] text-slate-700 leading-relaxed">
+                  {lang === 'ar'
+                    ? 'لتشغيل هذا المنيو فور مسح الكود المطبوع: إما انشر هذا المشروع على مستودع FRESHLY-MENU- مباشرة (سيُبنى تلقائياً عبر GitHub Pages)، أو حمّل ملف الجسر index.html أدناه وضعه داخل مستودع FRESHLY-MENU- ليحوّل العملاء تلقائياً لرابط GitHub Pages الخاص بالمنيو الحالي.'
+                    : 'To open this exact menu from the pre-printed table QR: deploy this project to osama14492/FRESHLY-MENU-, OR download the 1-file index.html bridge below and upload it to FRESHLY-MENU-.'}
                 </p>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#06283D] mb-1">
+                    {lang === 'ar'
+                      ? 'رابط المنيو المستضاف (GitHub Pages أو رابط التطبيق العام)'
+                      : 'Target Hosted Menu URL (GitHub Pages)'}
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={bridgeTargetUrl}
+                    onChange={(e) => setBridgeTargetUrl(e.target.value)}
+                    placeholder="https://osama14492.github.io/Freshly-App-AI-Studio-/"
+                    className="w-full min-h-[38px] px-3 rounded-xl border border-sky-200 bg-white text-xs font-mono-tabular text-[#06283D]"
+                  />
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {['Freshly-App-AI-Studio-', 'Freshly-new-app', 'FRESHLY-MENU-'].map((repo) => (
+                      <button
+                        key={repo}
+                        type="button"
+                        onClick={() => setBridgeTargetUrl(`https://osama14492.github.io/${repo}/`)}
+                        className="px-2 py-1 rounded-lg bg-white border border-sky-200 text-[10px] font-mono-tabular text-[#0B4F6C] hover:bg-sky-50 cursor-pointer"
+                      >
+                        {repo}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const html = buildMenuBridgeHtml(bridgeTargetUrl);
+                      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'index.html';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="flex-1 min-h-[38px] px-3 rounded-xl bg-[#0B4F6C] text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{lang === 'ar' ? 'تحميل ملف index.html للجسر' : 'Download index.html Bridge'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                        navigator.clipboard.writeText(buildMenuBridgeHtml(bridgeTargetUrl));
+                        setCopiedBridgeHtml(true);
+                        setTimeout(() => setCopiedBridgeHtml(false), 2500);
+                      }
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl border border-sky-200 bg-white text-[#0B4F6C] text-xs font-semibold flex items-center gap-1.5 hover:bg-sky-50 cursor-pointer"
+                  >
+                    {copiedBridgeHtml ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedBridgeHtml ? (lang === 'ar' ? 'تم النسخ' : 'Copied') : (lang === 'ar' ? 'نسخ الكود' : 'Copy HTML')}</span>
+                  </button>
+                  <a
+                    href={ORIGINAL_QR_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[38px] px-3 rounded-xl border border-sky-200 bg-white text-[#0284C7] text-xs font-semibold flex items-center gap-1.5 hover:bg-sky-50"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{lang === 'ar' ? 'فتح رابط الكود' : 'Test QR URL'}</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>
@@ -4746,7 +4890,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             {/* Live Image Preview + Upload */}
             <div className="flex flex-col sm:flex-row items-center gap-4 bg-[#F4FAFC] p-4 rounded-2xl border border-sky-100">
               <img
-                src={editingItem.imageUrl}
+                src={resolveAssetUrl(editingItem.imageUrl)}
                 alt="Preview"
                 referrerPolicy="no-referrer"
                 className="w-28 h-24 rounded-xl object-cover bg-sky-100 shrink-0"
@@ -5861,11 +6005,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <div className="space-y-3 text-xs">
               <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-sky-50 border border-sky-100">
                 <img
-                  src={
+                  src={resolveAssetUrl(
                     editingCategory.imageUrl?.trim() ||
-                    CATEGORY_THUMBNAILS[editingCategory.id] ||
-                    '/freshly-images/ic_classic.webp'
-                  }
+                      CATEGORY_THUMBNAILS[editingCategory.id] ||
+                      '/freshly-images/ic_classic.webp'
+                  )}
                   alt={getCategoryName(editingCategory, lang)}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"

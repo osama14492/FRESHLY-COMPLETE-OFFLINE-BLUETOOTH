@@ -597,7 +597,7 @@ export default function App() {
               settings.cafeName,
               `${next.orderNumber} (${t.roomLabel} ${next.tableNumber}) — ${t.statusReady}`,
               `order-ready-${next.id}`,
-              '/?track=' + encodeURIComponent(next.id),
+              `${import.meta.env.BASE_URL || '/'}?track=${encodeURIComponent(next.id)}`,
               settings.orderAlertTone
             );
             showToast(`${next.orderNumber}: ${t.statusReady}`);

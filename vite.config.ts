@@ -6,8 +6,12 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const rawBase = process.env.VITE_BASE_PATH?.trim() || '/';
+  const withLeading = rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
+  const normalizedBase = withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+
   const pwaManifest = {
-    id: '/',
+    id: normalizedBase,
     name: 'FRESHLY · Premier Beveridge Co',
     short_name: 'FRESHLY',
     description:
@@ -15,23 +19,23 @@ export default defineConfig(() => {
     theme_color: '#06283D',
     background_color: '#F4FAFC',
     display: 'standalone' as const,
-    start_url: '/',
-    scope: '/',
+    start_url: normalizedBase,
+    scope: normalizedBase,
     icons: [
       {
-        src: '/pwa-192x192.png',
+        src: `${normalizedBase}pwa-192x192.png`,
         sizes: '192x192',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/pwa-512x512.png',
+        src: `${normalizedBase}pwa-512x512.png`,
         sizes: '512x512',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/pwa-maskable-512x512.png',
+        src: `${normalizedBase}pwa-maskable-512x512.png`,
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',
@@ -40,6 +44,7 @@ export default defineConfig(() => {
   };
 
   return {
+    base: normalizedBase,
     plugins: [
       react(),
       tailwindcss(),
@@ -50,7 +55,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/__/, /^\/api/],
-          importScripts: ['/sw-notifications.js'],
+          importScripts: [`${normalizedBase}sw-notifications.js`],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**', 'assets/aistudio/**'],
           runtimeCaching: [

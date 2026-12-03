@@ -1,5 +1,6 @@
 import React from 'react';
 import { LogoPalette } from '../types/cafe';
+import { resolveAssetUrl } from './LocalizedHelper';
 
 export const LOGO_PALETTES: Record<
   LogoPalette,
@@ -80,7 +81,7 @@ export const CoastalLogo: React.FC<CoastalLogoProps> = ({
   if (logoUrl && logoUrl.trim() && !imgFailed) {
     return (
       <img
-        src={logoUrl}
+        src={resolveAssetUrl(logoUrl)}
         alt="FRESHLY · Premier Beveridge Co Logo"
         width={size}
         height={size}

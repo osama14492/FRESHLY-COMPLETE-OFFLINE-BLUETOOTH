@@ -217,7 +217,7 @@ export async function showBackgroundNotification(
   title: string,
   body: string,
   tag = 'bluewave-order',
-  url = '/',
+  url = import.meta.env.BASE_URL || '/',
   toneOverride?: OrderAlertTone
 ): Promise<void> {
   const resolvedTone =
@@ -229,6 +229,9 @@ export async function showBackgroundNotification(
   }
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+
+  const base = import.meta.env.BASE_URL || '/';
+  const iconUrl = `${base}pwa-192x192.png`;
 
   try {
     if ('serviceWorker' in navigator) {
@@ -243,14 +246,14 @@ export async function showBackgroundNotification(
       if (reg) {
         await reg.showNotification(title, {
           body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: iconUrl,
+          badge: iconUrl,
           tag,
         });
         return;
       }
     }
-    new Notification(title, { body, icon: '/pwa-192x192.png', tag });
+    new Notification(title, { body, icon: iconUrl, tag });
   } catch {
     // Silent fallback when sandbox restricts Notifications
   }

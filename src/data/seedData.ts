@@ -25,7 +25,7 @@ export const CATEGORY_THUMBNAILS: Record<string, string> = {
   asian_drinks: '/freshly-images/ad_brown_sugar.webp',
   energy_refresh: '/freshly-images/en_mix_mango.webp',
 };
-export const ORIGINAL_QR_IMAGE_PATH = '/assets/aistudio/Screenshot_20261128_105900_301f64d6.jpg';
+export const ORIGINAL_QR_IMAGE_PATH = '/freshly-images/printed_table_qr.jpg';
 export const ORIGINAL_QR_URL = 'https://osama14492.github.io/FRESHLY-MENU-/';
 
 export const DEFAULT_SETTINGS: CafeSettings = {

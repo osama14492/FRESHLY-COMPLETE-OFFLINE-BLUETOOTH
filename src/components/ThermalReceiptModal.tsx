@@ -6,7 +6,7 @@ import { formatMoney, getAllCurrencyEquivalents } from '../utils/currency';
 import { TRANSLATIONS } from '../i18n/translations';
 import { CoastalLogo } from './CoastalLogo';
 import { printEscPosBluetooth, printEscPosUsbSerial } from '../utils/thermalEscPos';
-import { getPublicAppOrigin } from '../utils/capacitorBridge';
+import { getOrderTrackingBaseUrl } from '../utils/capacitorBridge';
 
 interface ThermalReceiptModalProps {
   order: CafeOrder | null;
@@ -29,7 +29,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
   if (!order) return null;
   const t = TRANSLATIONS[lang];
   const equivalents = getAllCurrencyEquivalents(order.totalAmount, order.currency, settings);
-  const trackingUrl = `${getPublicAppOrigin()}/?track=${encodeURIComponent(order.id)}`;
+  const trackingUrl = `${getOrderTrackingBaseUrl()}?track=${encodeURIComponent(order.id)}`;
 
   const handlePrint = () => {
     document.documentElement.style.setProperty('--thermal-width', settings.thermalWidth);

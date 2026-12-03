@@ -32,7 +32,7 @@ import {
 import { TRANSLATIONS } from '../i18n/translations';
 import { CATEGORY_THUMBNAILS, YACHT_HERO_IMAGE_PATH } from '../data/seedData';
 import { formatMoney, getAllCurrencyEquivalents, getItemPriceInCurrency } from '../utils/currency';
-import { getCategoryName, getItemName } from './LocalizedHelper';
+import { getCategoryName, getItemName, resolveAssetUrl } from './LocalizedHelper';
 import { CoastalLogo } from './CoastalLogo';
 import { getAppTheme } from '../constants/themes';
 
@@ -481,7 +481,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                     }`}
                   >
                     <img
-                      src={thumb}
+                      src={resolveAssetUrl(thumb)}
                       alt={getCategoryName(cat, lang)}
                       referrerPolicy="no-referrer"
                       className="w-7 h-7 rounded-lg object-cover bg-white shrink-0 border border-white/40"
@@ -509,7 +509,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                 >
                   <div className="aspect-square w-full bg-white overflow-hidden relative">
                     <img
-                      src={item.imageUrl}
+                      src={resolveAssetUrl(item.imageUrl)}
                       alt={getItemName(item, lang)}
                       loading="lazy"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
@@ -577,7 +577,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
                   >
                     <div className="col-span-5 flex items-center gap-2 min-w-0">
                       <img
-                        src={line.item.imageUrl}
+                        src={resolveAssetUrl(line.item.imageUrl)}
                         alt={getItemName(line.item, lang)}
                         className="w-8 h-8 rounded-lg object-cover shrink-0 border border-slate-200"
                       />

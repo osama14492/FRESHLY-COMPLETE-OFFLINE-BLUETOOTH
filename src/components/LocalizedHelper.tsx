@@ -2,6 +2,29 @@ import React from 'react';
 import { Anchor, Coffee, Compass, Droplets, LifeBuoy, Shell, Ship, Sun, Waves } from 'lucide-react';
 import { ExclusiveDeal, Language, MenuCategory, MenuItem } from '../types/cafe';
 
+export function resolveAssetUrl(url?: string): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('//')
+  ) {
+    return trimmed;
+  }
+  const base = import.meta.env.BASE_URL || '/';
+  if (trimmed.startsWith('/')) {
+    if (base !== '/' && trimmed.startsWith(base)) {
+      return trimmed;
+    }
+    return `${base}${trimmed.slice(1)}`;
+  }
+  return trimmed;
+}
+
 export function getCategoryName(cat: MenuCategory, lang: Language): string {
   switch (lang) {
     case 'ar':
