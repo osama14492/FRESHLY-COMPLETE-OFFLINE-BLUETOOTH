@@ -171,7 +171,7 @@ jobs:
 
       - name: Initialize Capacitor Android project, Plugins, Deep Link & Native Icons
         run: |
-          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/local-notifications@^7.0.0 @capawesome-team/capacitor-android-foreground-service@^7.0.0
+          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/status-bar@^7.0.0 @capacitor/local-notifications@^7.0.0 @capacitor/filesystem@^7.0.0 @capacitor/share@^7.0.0 @capawesome-team/capacitor-android-foreground-service@^7.0.0
           npm install --save-dev --legacy-peer-deps @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/assets@^4.0.0
           if [ ! -d "android" ]; then
             npx cap add android
@@ -197,12 +197,76 @@ jobs:
               "@capacitor/browser",
               "@capacitor/status-bar",
               "@capacitor/local-notifications",
+              "@capacitor/filesystem",
+              "@capacitor/share",
               "@capawesome-team/capacitor-android-foreground-service"
             ]) {
               if (!pluginsJson.includes(reqPlugin)) {
                 throw new Error("Capacitor plugin missing from Android sync: " + reqPlugin + " -> " + pluginsJson);
               }
             }
+
+            // Inject native Android PrintManager JavascriptInterface (window.FreshlyPrint.printHtml)
+            const mainActivityPath = "android/app/src/main/java/com/freshly/beveridge/MainActivity.java";
+            const mainActivityJava = [
+              "package com.freshly.beveridge;",
+              "",
+              "import android.content.Context;",
+              "import android.os.Bundle;",
+              "import android.print.PrintAttributes;",
+              "import android.print.PrintDocumentAdapter;",
+              "import android.print.PrintManager;",
+              "import android.webkit.JavascriptInterface;",
+              "import android.webkit.WebView;",
+              "import android.webkit.WebViewClient;",
+              "import com.getcapacitor.BridgeActivity;",
+              "",
+              "public class MainActivity extends BridgeActivity {",
+              "    private WebView activePrintWebView;",
+              "",
+              "    @Override",
+              "    public void onCreate(Bundle savedInstanceState) {",
+              "        super.onCreate(savedInstanceState);",
+              "        if (getBridge() != null && getBridge().getWebView() != null) {",
+              "            getBridge().getWebView().addJavascriptInterface(new FreshlyPrintBridge(), \\"FreshlyPrint\\");",
+              "        }",
+              "    }",
+              "",
+              "    private class FreshlyPrintBridge {",
+              "        @JavascriptInterface",
+              "        public boolean printHtml(final String htmlContent, final String jobName) {",
+              "            runOnUiThread(new Runnable() {",
+              "                @Override",
+              "                public void run() {",
+              "                    WebView printView = new WebView(MainActivity.this);",
+              "                    printView.setWebViewClient(new WebViewClient() {",
+              "                        @Override",
+              "                        public void onPageFinished(WebView view, String url) {",
+              "                            PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);",
+              "                            if (printManager != null) {",
+              "                                String safeJob = (jobName != null && !jobName.trim().isEmpty()) ? jobName : \\"FRESHLY_Report\\";",
+              "                                PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(safeJob);",
+              "                                PrintAttributes.Builder attrBuilder = new PrintAttributes.Builder();",
+              "                                if (htmlContent != null && htmlContent.contains(\\"A4 landscape\\")) {",
+              "                                    attrBuilder.setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape());",
+              "                                } else {",
+              "                                    attrBuilder.setMediaSize(PrintAttributes.MediaSize.ISO_A4.asPortrait());",
+              "                                }",
+              "                                printManager.print(safeJob, adapter, attrBuilder.build());",
+              "                            }",
+              "                        }",
+              "                    });",
+              "                    activePrintWebView = printView;",
+              "                    printView.loadDataWithBaseURL(\\"https://localhost/\\", htmlContent, \\"text/html\\", \\"UTF-8\\", null);",
+              "                }",
+              "            });",
+              "            return true;",
+              "        }",
+              "    }",
+              "}",
+              ""
+            ].join("\\n");
+            fs.writeFileSync(mainActivityPath, mainActivityJava, "utf8");
 
             // Notification smallIcon in res/drawable (required by LocalNotifications & ForegroundService)
             const drawableDir = "android/app/src/main/res/drawable";
