@@ -68,6 +68,8 @@ interface PosCashierPanelProps {
   };
   onBackToMenu: () => void;
   onSignOut: () => void;
+  pendingOrdersCount?: number;
+  latestPendingOrder?: CafeOrder | null;
 }
 
 export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
@@ -84,6 +86,8 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
   allowedTabs,
   onBackToMenu,
   onSignOut,
+  pendingOrdersCount = 0,
+  latestPendingOrder = null,
 }) => {
   const t = TRANSLATIONS[lang];
   const theme = useMemo(() => getAppTheme(settings.appTheme), [settings.appTheme]);
@@ -264,7 +268,7 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
         className={`relative overflow-hidden border-b-2 ${theme.headerBgClass} ${theme.headerBorderClass}`}
       >
         <img
-          src={YACHT_HERO_IMAGE_PATH}
+          src={resolveAssetUrl(YACHT_HERO_IMAGE_PATH)}
           alt={settings.cafeName}
           className="absolute inset-0 w-full h-full object-cover object-center opacity-85"
         />
@@ -320,8 +324,31 @@ export const PosCashierPanel: React.FC<PosCashierPanelProps> = ({
             })}
           </div>
 
-          {/* Live Date/Time + Quick Settings & Exit */}
+          {/* Live Incoming Orders Indicator + Date/Time + Quick Settings & Exit */}
           <div className="flex items-center gap-2">
+            {allowedTabs?.orders !== false && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('orders')}
+                className={`min-h-[38px] px-3 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  pendingOrdersCount > 0
+                    ? 'bg-[#D91B23] border-[#FCE588] text-white shadow-lg animate-pulse'
+                    : `${theme.pillIdleBgClass} border-white/30 text-white hover:brightness-110`
+                }`}
+                title={
+                  latestPendingOrder
+                    ? `#${latestPendingOrder.orderNumber} (${latestPendingOrder.tableNumber})`
+                    : t.tabOrders
+                }
+              >
+                <ClipboardList className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? `طلبات العملاء (${pendingOrdersCount})`
+                    : `Orders (${pendingOrdersCount})`}
+                </span>
+              </button>
+            )}
             <div className={`hidden sm:block px-3 py-1.5 rounded-xl ${theme.headerBgClass} border border-white/30 text-white text-center leading-tight`}>
               <div className="text-[11px] font-semibold">{dateText}</div>
               <div className={`text-xs font-extrabold tabular-nums ${theme.accentTextClass}`}>{timeText}</div>

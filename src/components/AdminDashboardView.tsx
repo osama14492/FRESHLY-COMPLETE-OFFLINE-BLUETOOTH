@@ -514,6 +514,7 @@ interface AdminDashboardViewProps {
   onDeleteStaffInvite: (id: string) => Promise<void>;
   onOpenReceipt: (order: CafeOrder) => void;
   onBackToMenu: () => void;
+  onRefreshOrders?: () => Promise<void>;
   externalEditingOrder?: CafeOrder | null;
   onClearExternalEditingOrder?: () => void;
 }
@@ -654,6 +655,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onDeleteStaffInvite,
   onOpenReceipt,
   onBackToMenu,
+  onRefreshOrders,
   externalEditingOrder,
   onClearExternalEditingOrder,
 }) => {
@@ -662,6 +664,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [orderFilter, setOrderFilter] = useState<'all' | OrderStatus>('all');
   const [seeding, setSeeding] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [refreshingOrders, setRefreshingOrders] = useState(false);
 
   // Menu Editor Modal + Category Photos + Quick Price Modal + Filters
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
@@ -850,6 +853,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       onClearExternalEditingOrder?.();
     }
   }, [externalEditingOrder, canEditInvoices, onClearExternalEditingOrder]);
+
+  const pendingOrders = useMemo(
+    () => orders.filter((o) => o.status === 'pending'),
+    [orders]
+  );
 
   const filteredOrders = useMemo(() => {
     if (orderFilter === 'all') return orders;
@@ -1524,11 +1532,67 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Warning when Cashier is in Local Demo Mode instead of Signed-in Staff */}
+      {!isAdmin && isDemoMode && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? 'تنبيه: أنت حالياً في وضع المعاينة المحلي — لاستقبال طلبات العملاء الحقيقية من الهواتف الأخرى، يرجى تسجيل الدخول بحساب الموظف/المالك في Google.'
+                : 'Demo Mode active: real customer orders from other phones only sync after signing in with your Google Staff/Owner account.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={async () => {
+              if (signingIn) return;
+              setSigningIn(true);
+              try {
+                await onSignIn();
+              } finally {
+                setSigningIn(false);
+              }
+            }}
+            className="min-h-[36px] px-3.5 rounded-xl bg-[#0B4F6C] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer shrink-0"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>{t.signInGoogle}</span>
+          </button>
+        </div>
+      )}
+
+      {/* High-Visibility Live Incoming Customer Orders Alert Banner */}
+      {pendingOrders.length > 0 && activeTab !== 'orders' && effectivePerms.orders && (
+        <div className="rounded-2xl border-2 border-[#D91B23] bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-[#991B1B]">
+            <BellRing className="w-5 h-5 text-[#D91B23] animate-bounce shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? `يوجد ${pendingOrders.length} طلب عميل جديد بانتظار التحضير · أحدث طلب #${pendingOrders[0].orderNumber} (${t.roomLabel} ${pendingOrders[0].tableNumber})`
+                : `${pendingOrders.length} new customer order(s) waiting · Latest #${pendingOrders[0].orderNumber} (${t.roomLabel} ${pendingOrders[0].tableNumber})`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setOrderFilter('pending');
+              setActiveTab('orders');
+            }}
+            className="min-h-[38px] px-4 rounded-xl bg-[#D91B23] text-white text-xs font-extrabold hover:brightness-110 cursor-pointer shrink-0 shadow"
+          >
+            {lang === 'ar' ? 'فتح الطلبات الواردة الآن' : 'Open Incoming Orders'}
+          </button>
+        </div>
+      )}
+
       {/* Admin Navigation Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {tabs.map((tb) => {
           const Icon = tb.icon;
           const active = activeTab === tb.id;
+          const showPendingBadge = tb.id === 'orders' && pendingOrders.length > 0;
           return (
             <button
               key={tb.id}
@@ -1541,6 +1605,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             >
               <Icon className="w-4 h-4" />
               <span>{tb.label}</span>
+              {showPendingBadge && (
+                <span className="px-2 py-0.5 rounded-full bg-[#D91B23] text-white text-[11px] font-extrabold tabular-nums">
+                  {pendingOrders.length}
+                </span>
+              )}
             </button>
           );
         })}
@@ -1566,6 +1635,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           }}
           onBackToMenu={onBackToMenu}
           onSignOut={onSignOut}
+          pendingOrdersCount={pendingOrders.length}
+          latestPendingOrder={pendingOrders[0] || null}
         />
       )}
 
@@ -1589,9 +1660,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               ))}
             </div>
 
-            {canEditInvoices && (
-              <button
-                type="button"
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && onRefreshOrders && (
+                <button
+                  type="button"
+                  disabled={refreshingOrders}
+                  onClick={async () => {
+                    if (refreshingOrders) return;
+                    setRefreshingOrders(true);
+                    try {
+                      await onRefreshOrders();
+                    } finally {
+                      setRefreshingOrders(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-sky-200 bg-white text-[#0B4F6C] text-xs font-bold flex items-center gap-1.5 hover:bg-sky-50 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingOrders ? 'animate-spin' : ''}`} />
+                  <span>{lang === 'ar' ? 'تحديث الطلبات' : 'Refresh'}</span>
+                </button>
+              )}
+              {canEditInvoices && (
+                <button
+                  type="button"
                 onClick={() => {
                   const defaultItem = items[0];
                   const localDt = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
@@ -1631,6 +1722,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 <span>{t.addPastOrder}</span>
               </button>
             )}
+            </div>
           </div>
 
           {filteredOrders.length === 0 ? (

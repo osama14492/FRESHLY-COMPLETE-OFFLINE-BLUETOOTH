@@ -133,6 +133,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
   const [promoFeedback, setPromoFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [placing, setPlacing] = useState(false);
   const [roomErr, setRoomErr] = useState(false);
+  const [orderSubmitError, setOrderSubmitError] = useState<string | null>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
   const menuQrUrl = getCustomerMenuQrUrl();
@@ -305,6 +306,7 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
       return;
     }
     setRoomErr(false);
+    setOrderSubmitError(null);
     if (cart.length === 0 || placing) return;
     setPlacing(true);
     try {
@@ -326,6 +328,14 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
         setCartOpen(false);
         onChangeSubView('tracker');
       }
+    } catch (err) {
+      setOrderSubmitError(
+        err instanceof Error && err.message
+          ? err.message
+          : lang === 'ar'
+            ? 'حدث خطأ أثناء إرسال الطلب، حاول مرة أخرى.'
+            : 'Failed to submit order. Please try again.'
+      );
     } finally {
       setPlacing(false);
     }
@@ -1360,6 +1370,12 @@ export const CustomerMenuView: React.FC<CustomerMenuViewProps> = ({
                     </div>
                   </div>
                 </>
+              )}
+
+              {orderSubmitError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 text-center">
+                  {orderSubmitError}
+                </div>
               )}
 
               {cart.length > 0 && (

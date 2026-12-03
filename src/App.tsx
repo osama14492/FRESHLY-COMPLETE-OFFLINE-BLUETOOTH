@@ -6,6 +6,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   orderBy,
   query,
@@ -102,6 +103,7 @@ import {
   showBackgroundNotification,
 } from './utils/audioAndAlerts';
 import { getItemName } from './components/LocalizedHelper';
+import { getItemPriceInCurrency } from './utils/currency';
 
 type AppRoute = 'menu' | 'tracker' | 'admin' | 'support';
 
@@ -208,6 +210,8 @@ export default function App() {
   const lastHandledDeepLinkRef = useRef<string>('');
   const langRef = useRef<Language>(lang);
   langRef.current = lang;
+  const tRef = useRef(TRANSLATIONS[lang]);
+  const settingsRef = useRef<CafeSettings>(DEFAULT_SETTINGS);
   const latestNavStateRef = useRef<{
     route: AppRoute;
     hasReceipt: boolean;
@@ -382,6 +386,8 @@ export default function App() {
   }, [isNativeApp]);
 
   const t = TRANSLATIONS[lang];
+  tRef.current = t;
+  settingsRef.current = settings;
 
   // Sync HTML dir/lang
   useEffect(() => {
@@ -622,6 +628,8 @@ export default function App() {
       query(collection(db, 'orders'), orderBy('createdAt', 'desc')),
       (snap) => {
         const list = snap.docs.map((d) => ({ ...(d.data() as CafeOrder), id: d.id }));
+        const liveSettings = settingsRef.current;
+        const liveT = tRef.current;
         if (!initialOrdersLoadedRef.current) {
           list.forEach((o) => seenOrderIdsRef.current.add(o.id));
           initialOrdersLoadedRef.current = true;
@@ -630,24 +638,31 @@ export default function App() {
             if (!seenOrderIdsRef.current.has(o.id)) {
               seenOrderIdsRef.current.add(o.id);
               if (o.status === 'pending') {
-                if (settings.soundAlertsEnabled) {
-                  playOrderAlertChime('new_order', settings.orderAlertTone);
+                if (liveSettings.soundAlertsEnabled) {
+                  playOrderAlertChime('new_order', liveSettings.orderAlertTone);
                 }
                 showBackgroundNotification(
-                  `${settings.cafeName} · New Order #${o.orderNumber}`,
-                  `${t.roomLabel} ${o.tableNumber} · ${o.customerAlias} (${o.items.length} items)`,
+                  `${liveSettings.cafeName} · New Order #${o.orderNumber}`,
+                  `${liveT.roomLabel} ${o.tableNumber} · ${o.customerAlias} (${o.items.length} items)`,
                   `new-order-${o.id}`,
-                  '/',
-                  settings.orderAlertTone
+                  import.meta.env.BASE_URL || '/',
+                  liveSettings.orderAlertTone
                 );
-                showToast(`New Order #${o.orderNumber} (${t.roomLabel} ${o.tableNumber})`);
+                showToast(`New Order #${o.orderNumber} (${liveT.roomLabel} ${o.tableNumber})`);
               }
             }
           }
         }
         setOrders(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'orders')
+      (err) => {
+        console.warn('Orders listener error:', err.message);
+        showToast(
+          langRef.current === 'ar'
+            ? 'تعذر تحديث قائمة الطلبات المباشرة — تحقق من الاتصال أو الصلاحيات.'
+            : 'Could not sync live orders — check connection or permissions.'
+        );
+      }
     );
 
     const unsubInv = onSnapshot(
@@ -657,7 +672,7 @@ export default function App() {
           setInventory(snap.docs.map((d) => ({ ...(d.data() as InventoryItem), id: d.id })));
         }
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'inventory')
+      (err) => console.warn('Inventory listener:', err.message)
     );
 
     const resolvedPerms = staffPermissions ?? resolveEffectivePermissions(staffRole);
@@ -674,7 +689,7 @@ export default function App() {
           (snap) => {
             setShifts(snap.docs.map((d) => ({ ...(d.data() as ShiftReport), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'shifts')
+          (err) => console.warn('Shifts listener:', err.message)
         )
       : () => {};
 
@@ -684,7 +699,7 @@ export default function App() {
           (snap) => {
             setBackups(snap.docs.map((d) => ({ ...(d.data() as CloudBackup), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'backups')
+          (err) => console.warn('Backups listener:', err.message)
         )
       : () => {};
 
@@ -694,7 +709,7 @@ export default function App() {
           (snap) => {
             setTickets(snap.docs.map((d) => ({ ...(d.data() as SupportTicket), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'support_tickets')
+          (err) => console.warn('Tickets listener:', err.message)
         )
       : () => {};
 
@@ -704,7 +719,7 @@ export default function App() {
           (snap) => {
             setStaffMembers(snap.docs.map((d) => ({ ...(d.data() as StaffMember), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'admins')
+          (err) => console.warn('Staff listener:', err.message)
         )
       : () => {};
 
@@ -714,7 +729,7 @@ export default function App() {
           (snap) => {
             setStaffInvites(snap.docs.map((d) => ({ ...(d.data() as StaffInvite), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'staff_invites')
+          (err) => console.warn('Invites listener:', err.message)
         )
       : () => {};
 
@@ -724,7 +739,7 @@ export default function App() {
           (snap) => {
             setAuditLogs(snap.docs.map((d) => ({ ...(d.data() as AuditLog), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'audit_logs')
+          (err) => console.warn('Audit listener:', err.message)
         )
       : () => {};
 
@@ -734,7 +749,7 @@ export default function App() {
           (snap) => {
             setExpenses(snap.docs.map((d) => ({ ...(d.data() as ExpenseItem), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'expenses')
+          (err) => console.warn('Expenses listener:', err.message)
         )
       : () => {};
 
@@ -744,7 +759,7 @@ export default function App() {
           (snap) => {
             setCustodyRecords(snap.docs.map((d) => ({ ...(d.data() as CustodyRecord), id: d.id })));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'custody')
+          (err) => console.warn('Custody listener:', err.message)
         )
       : () => {};
 
@@ -760,7 +775,7 @@ export default function App() {
       unsubExpenses();
       unsubCustody();
     };
-  }, [staffRole, staffPermissions, settings.cafeName, settings.soundAlertsEnabled, settings.orderAlertTone, t.roomLabel]);
+  }, [staffRole, staffPermissions]);
 
   const syncOfflineQueue = async () => {
     const queue = getOfflineQueue();
@@ -877,6 +892,34 @@ export default function App() {
     }
   };
 
+  const handleRefreshOrders = async () => {
+    if (!staffRole) return;
+    try {
+      const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
+      let snap;
+      try {
+        snap = await getDocsFromServer(q);
+      } catch {
+        snap = await getDocs(q);
+      }
+      const list = snap.docs.map((d) => ({ ...(d.data() as CafeOrder), id: d.id }));
+      list.forEach((o) => seenOrderIdsRef.current.add(o.id));
+      setOrders(list);
+      showToast(
+        langRef.current === 'ar'
+          ? `تم تحديث الطلبات (${list.length})`
+          : `Orders refreshed (${list.length})`
+      );
+    } catch (err) {
+      console.warn('Manual order refresh failed:', err instanceof Error ? err.message : String(err));
+      showToast(
+        langRef.current === 'ar'
+          ? 'تعذر جلب الطلبات من الخادم — تأكد من الاتصال بالإنترنت.'
+          : 'Failed to refresh orders — check internet connection.'
+      );
+    }
+  };
+
   const handlePlaceOrder = async (payload: {
     cart: CartEntry[];
     tableNumber: string;
@@ -886,44 +929,42 @@ export default function App() {
     discountPercent: number;
     promoCode: string;
   }): Promise<CafeOrder | null> => {
-    const orderId = `ord_${Date.now()}`;
+    const orderId = `ord_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`;
     const orderNumber = `FR-${String(Math.floor(1000 + Math.random() * 9000))}`;
-    const rawSubtotal = payload.cart.reduce((sum, e) => {
-      const p =
-        currency === 'USD'
-          ? e.item.priceUsd
-          : currency === 'EUR'
-            ? e.item.priceEur
-            : e.item.priceEgp;
-      return sum + p * e.qty;
-    }, 0);
-    const discountAmount = (rawSubtotal * payload.discountPercent) / 100;
+    const safeTable = (payload.tableNumber.trim() || '1').slice(0, 24);
+    const safeAlias = (payload.customerAlias.trim() || `Room ${safeTable}`).slice(0, 60);
+    const safeItems = payload.cart.slice(0, 30).map((e) => {
+      const unitPrice = Number(getItemPriceInCurrency(e.item, currency, settings)) || 0;
+      const qty = Math.max(1, Math.min(99, Math.round(Number(e.qty) || 1)));
+      const itemName = (getItemName(e.item, lang) || e.item.nameEn || e.item.nameAr || 'Drink').slice(0, 100);
+      return {
+        itemId: String(e.item.id || 'item').slice(0, 64),
+        name: itemName,
+        qty,
+        unitPrice: Math.max(0, unitPrice),
+        notes: String(e.notes || '').slice(0, 120),
+      };
+    });
+    const rawSubtotal = safeItems.reduce((sum, it) => sum + it.unitPrice * it.qty, 0);
+    const discountAmount = (rawSubtotal * (Number(payload.discountPercent) || 0)) / 100;
     const subtotal = Number(Math.max(0, rawSubtotal - discountAmount).toFixed(2));
-    const taxAmount = Number(((subtotal * settings.taxPercent) / 100).toFixed(2));
-    const serviceAmount = Number(((subtotal * settings.serviceFeePercent) / 100).toFixed(2));
-    const totalAmount = Number((subtotal + taxAmount + serviceAmount).toFixed(2));
+    const taxAmount = Number(Math.max(0, (subtotal * (Number(settings.taxPercent) || 0)) / 100).toFixed(2));
+    const serviceAmount = Number(Math.max(0, (subtotal * (Number(settings.serviceFeePercent) || 0)) / 100).toFixed(2));
+    const totalAmount = Number(Math.max(0, subtotal + taxAmount + serviceAmount).toFixed(2));
     const paymentStatus: PaymentStatus = payload.paymentMethod === 'cash' ? 'pending_cash' : 'paid';
     const paymentRef =
       payload.paymentMethod === 'cash'
         ? 'CASH-ROOM'
         : `PAY-${payload.paymentMethod.toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const combinedNotes = (
+      (payload.promoCode ? `[${payload.promoCode}] ` : '') + (payload.notes || '')
+    ).slice(0, 300);
 
     const firestorePayload = {
       orderNumber,
-      tableNumber: payload.tableNumber.slice(0, 24),
-      customerAlias: payload.customerAlias.slice(0, 60),
-      items: payload.cart.map((e) => ({
-        itemId: e.item.id,
-        name: getItemName(e.item, lang),
-        qty: e.qty,
-        unitPrice:
-          currency === 'USD'
-            ? e.item.priceUsd
-            : currency === 'EUR'
-              ? e.item.priceEur
-              : e.item.priceEgp,
-        notes: e.notes || '',
-      })),
+      tableNumber: safeTable,
+      customerAlias: safeAlias,
+      items: safeItems,
       currency,
       subtotal,
       taxAmount,
@@ -934,7 +975,7 @@ export default function App() {
       paymentRef,
       status: 'pending' as const,
       language: lang,
-      notes: (payload.promoCode ? `[${payload.promoCode}] ` : '') + payload.notes.slice(0, 240),
+      notes: combinedNotes,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -947,6 +988,7 @@ export default function App() {
     };
 
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    let queuedLocally = isOffline;
     if (isOffline) {
       const nextQ = enqueueOfflineAction({
         id: orderId,
@@ -959,8 +1001,15 @@ export default function App() {
       try {
         await setDoc(doc(db, 'orders', orderId), firestorePayload);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+        const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+        if (
+          msg.includes('offline') ||
+          msg.includes('unavailable') ||
+          msg.includes('network') ||
+          msg.includes('deadline') ||
+          msg.includes('failed to fetch')
+        ) {
+          queuedLocally = true;
           const nextQ = enqueueOfflineAction({
             id: orderId,
             type: 'order',
@@ -969,7 +1018,13 @@ export default function App() {
           });
           setPendingSyncCount(nextQ.length);
         } else {
-          handleFirestoreError(err, OperationType.CREATE, `orders/${orderId}`);
+          console.error('Order submit failed:', err);
+          const friendly =
+            langRef.current === 'ar'
+              ? 'تعذر إرسال الطلب إلى الكاشير. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.'
+              : 'Could not submit order to cashier. Check your internet connection and retry.';
+          showToast(friendly);
+          throw new Error(friendly);
         }
       }
     }
@@ -977,11 +1032,11 @@ export default function App() {
     safeSetStorage('bluewave_last_order_id', orderId);
     setActiveOrderId(orderId);
     setActiveOrder(localOrder);
-    if (isDemoMode || isOffline) {
+    if (isDemoMode || queuedLocally) {
       setOrders((prev) => [localOrder, ...prev]);
     }
     if (settings.soundAlertsEnabled) playOrderAlertChime('new_order', settings.orderAlertTone);
-    showToast(`${orderNumber} · ${isOffline ? t.offlineSyncQueue : t.statusPending}`);
+    showToast(`${orderNumber} · ${queuedLocally ? t.offlineSyncQueue : t.statusPending}`);
     return localOrder;
   };
 
@@ -2881,6 +2936,7 @@ export default function App() {
               onDeleteStaffInvite={handleDeleteStaffInvite}
               onOpenReceipt={(o) => setReceiptOrder(o)}
               onBackToMenu={() => navigateTo('menu')}
+              onRefreshOrders={handleRefreshOrders}
               externalEditingOrder={externalEditingOrder}
               onClearExternalEditingOrder={() => setExternalEditingOrder(null)}
             />
