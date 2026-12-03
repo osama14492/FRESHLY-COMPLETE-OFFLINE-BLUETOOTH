@@ -8,6 +8,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Cloud,
   Coffee,
   Copy,
@@ -120,6 +121,7 @@ import {
   resolveAutoReportOrientation,
   saveReportToLocalArchive,
 } from '../utils/reportPrintAndExport';
+import { RoyalLagoonReconcileModal } from './RoyalLagoonReconcileModal';
 
 const GITHUB_APK_WORKFLOW_YAML = `name: Build Updatable Android APK (FRESHLY)
 
@@ -554,6 +556,11 @@ interface AdminDashboardViewProps {
   onDeleteExpense: (expense: ExpenseItem) => Promise<void>;
   onSaveCustody: (custody: CustodyRecord, isNew: boolean) => Promise<void>;
   onDeleteCustody: (custody: CustodyRecord) => Promise<void>;
+  onBatchImportLedger: (payload: {
+    ordersToCreate: CafeOrder[];
+    expensesToCreate: ExpenseItem[];
+    custodyToCreate: CustodyRecord[];
+  }) => Promise<void>;
   onSaveCategory: (category: MenuCategory) => Promise<void>;
   onSaveMenuItem: (item: MenuItem) => Promise<void>;
   onDeleteMenuItem: (id: string) => Promise<void>;
@@ -716,6 +723,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onDeleteExpense,
   onSaveCustody,
   onDeleteCustody,
+  onBatchImportLedger,
   onSaveCategory,
   onSaveMenuItem,
   onDeleteMenuItem,
@@ -772,6 +780,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [editingCustody, setEditingCustody] = useState<CustodyRecord | null>(null);
   const [isNewCustody, setIsNewCustody] = useState(false);
   const [savingCustody, setSavingCustody] = useState(false);
+  const [reconcileModalOpen, setReconcileModalOpen] = useState(false);
 
   // Inventory Edit Modal
   const [editingInv, setEditingInv] = useState<InventoryItem | null>(null);
@@ -1937,6 +1946,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               {canEditInvoices && (
                 <button
                   type="button"
+                  onClick={() => setReconcileModalOpen(true)}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-center gap-1.5 hover:bg-amber-100 cursor-pointer"
+                >
+                  <ClipboardCheck className="w-4 h-4 text-amber-700" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'كشوف رويال لاجون (9–11)'
+                      : 'Royal Lagoon Ledger (9–11)'}
+                  </span>
+                </button>
+              )}
+              {canEditInvoices && (
+                <button
+                  type="button"
                 onClick={() => {
                   const defaultItem = items[0];
                   const localDt = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
@@ -2160,31 +2183,45 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   {visibleExpenses.length}
                 </div>
               </div>
-              <div className="bg-white border border-sky-100 rounded-2xl p-5 flex items-center justify-between">
+              <div className="bg-white border border-sky-100 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs text-slate-500">{t.addExpense}</div>
                   <div className="text-xs text-slate-400 mt-1">{t.expenseDate}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsNewExpense(true);
-                    setEditingExpense({
-                      id: `exp_${Date.now()}`,
-                      title: '',
-                      category: 'ingredients',
-                      amount: 0,
-                      currency: 'EGP',
-                      notes: '',
-                      date: getTodayDateString(),
-                      createdBy: userEmail || 'staff',
-                    });
-                  }}
-                  className="min-h-[42px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
-                >
-                  <Plus className="w-4 h-4 text-[#FCE588]" />
-                  <span>{t.addExpense}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReconcileModalOpen(true)}
+                    className="min-h-[42px] px-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-center gap-1.5 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <ClipboardCheck className="w-4 h-4 text-amber-700" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'مقارنة كشوف رويال لاجون'
+                        : 'Compare Ledger'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsNewExpense(true);
+                      setEditingExpense({
+                        id: `exp_${Date.now()}`,
+                        title: '',
+                        category: 'ingredients',
+                        amount: 0,
+                        currency: 'EGP',
+                        notes: '',
+                        date: getTodayDateString(),
+                        createdBy: userEmail || 'staff',
+                      });
+                    }}
+                    className="min-h-[42px] px-4 rounded-xl bg-[#0B4F6C] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 text-[#FCE588]" />
+                    <span>{t.addExpense}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -2889,6 +2926,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {canEditInvoices && (
+                  <button
+                    type="button"
+                    onClick={() => setReconcileModalOpen(true)}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 flex items-center gap-1.5 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5 text-amber-700" />
+                    <span>
+                      {lang === 'ar'
+                        ? 'مقارنة كشوف رويال لاجون (9–11)'
+                        : 'Royal Lagoon Ledger (9–11)'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busyReportAction}
@@ -7158,6 +7209,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </form>
         </div>
       )}
+
+      <RoyalLagoonReconcileModal
+        open={reconcileModalOpen}
+        onClose={() => setReconcileModalOpen(false)}
+        lang={lang}
+        orders={orders}
+        expenses={expenses}
+        custodyRecords={custodyRecords}
+        settings={settings}
+        userEmail={userEmail || 'owner'}
+        onBatchImportLedger={onBatchImportLedger}
+      />
     </div>
   );
 };

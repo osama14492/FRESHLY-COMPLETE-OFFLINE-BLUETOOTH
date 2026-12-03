@@ -1573,6 +1573,159 @@ export default function App() {
     }
   };
 
+  const handleBatchImportLedger = async (payload: {
+    ordersToCreate: CafeOrder[];
+    expensesToCreate: ExpenseItem[];
+    custodyToCreate: CustodyRecord[];
+  }) => {
+    const { ordersToCreate, expensesToCreate, custodyToCreate } = payload;
+    const totalCount =
+      ordersToCreate.length + expensesToCreate.length + custodyToCreate.length;
+    if (totalCount === 0) return;
+
+    if (isDemoMode && !isStaff) {
+      if (ordersToCreate.length > 0) {
+        setOrders((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          return [...ordersToCreate.filter((o) => !existingIds.has(o.id)), ...prev];
+        });
+      }
+      if (expensesToCreate.length > 0) {
+        setExpenses((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          return [...expensesToCreate.filter((e) => !existingIds.has(e.id)), ...prev];
+        });
+      }
+      if (custodyToCreate.length > 0) {
+        setCustodyRecords((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          return [...custodyToCreate.filter((c) => !existingIds.has(c.id)), ...prev];
+        });
+      }
+      await recordAuditLog(
+        'LEDGER_RECONCILE_IMPORT',
+        'ledger',
+        'royal_lagoon_sep_nov',
+        `Imported missing: ${ordersToCreate.length} orders, ${expensesToCreate.length} expenses, ${custodyToCreate.length} custody`
+      );
+      showToast(
+        lang === 'ar'
+          ? `تمت إضافة ${totalCount} سجل ناقص بنجاح`
+          : `Added ${totalCount} missing ledger records`
+      );
+      return;
+    }
+
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (isOffline) {
+      for (const o of ordersToCreate) {
+        enqueueOfflineAction({ id: o.id, type: 'order', createdAtMs: Date.now(), payload: o });
+      }
+      for (const ex of expensesToCreate) {
+        enqueueOfflineAction({ id: ex.id, type: 'expense', createdAtMs: Date.now(), payload: ex });
+      }
+      for (const cu of custodyToCreate) {
+        enqueueOfflineAction({ id: cu.id, type: 'custody', createdAtMs: Date.now(), payload: cu });
+      }
+      setPendingSyncCount(getOfflineQueue().length);
+      if (ordersToCreate.length > 0) setOrders((prev) => [...ordersToCreate, ...prev]);
+      if (expensesToCreate.length > 0) setExpenses((prev) => [...expensesToCreate, ...prev]);
+      if (custodyToCreate.length > 0) setCustodyRecords((prev) => [...custodyToCreate, ...prev]);
+      showToast(`${t.offlineSyncQueue}: +${totalCount}`);
+      return;
+    }
+
+    try {
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+      for (const order of ordersToCreate) {
+        const createdIso =
+          typeof order.createdAt === 'string' && !Number.isNaN(Date.parse(order.createdAt))
+            ? order.createdAt
+            : new Date().toISOString();
+        ops.push((batch) =>
+          batch.set(doc(db, 'orders', order.id), {
+            orderNumber: order.orderNumber.slice(0, 32),
+            tableNumber: order.tableNumber.slice(0, 24),
+            customerAlias: (order.customerAlias || 'كشف الحساب اليومي').slice(0, 60),
+            items: order.items.slice(0, 30).map((it) => ({
+              itemId: String(it.itemId).slice(0, 64),
+              name: String(it.name).slice(0, 100),
+              qty: Math.max(1, Math.min(99, Math.round(Number(it.qty) || 1))),
+              unitPrice: Math.max(0, Number(it.unitPrice) || 0),
+            })),
+            currency: order.currency,
+            subtotal: order.subtotal,
+            taxAmount: order.taxAmount,
+            serviceAmount: order.serviceAmount,
+            totalAmount: order.totalAmount,
+            paymentMethod: order.paymentMethod,
+            paymentStatus: order.paymentStatus,
+            paymentRef: (order.paymentRef || `LEDGER-${order.orderNumber}`).slice(0, 64),
+            status: order.status,
+            language: order.language || 'ar',
+            notes: (order.notes || '').slice(0, 300),
+            createdAt: Timestamp.fromDate(new Date(createdIso)),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
+      for (const ex of expensesToCreate) {
+        ops.push((batch) =>
+          batch.set(doc(db, 'expenses', ex.id), {
+            title: ex.title.trim().slice(0, 120),
+            category: ex.category,
+            amount: Math.max(0, Number(ex.amount) || 0),
+            currency: ex.currency,
+            notes: (ex.notes || '').trim().slice(0, 300),
+            date: ex.date.slice(0, 30),
+            createdBy: (ex.createdBy || user?.email || 'staff').slice(0, 120),
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+
+      for (const cu of custodyToCreate) {
+        ops.push((batch) =>
+          batch.set(doc(db, 'custody', cu.id), {
+            title: cu.title.trim().slice(0, 120),
+            holderName: cu.holderName.trim().slice(0, 80),
+            amount: Math.max(0, Number(cu.amount) || 0),
+            spentAmount: Math.max(0, Number(cu.spentAmount) || 0),
+            currency: cu.currency,
+            status: cu.status,
+            date: cu.date.slice(0, 30),
+            notes: (cu.notes || '').trim().slice(0, 300),
+            createdBy: (cu.createdBy || user?.email || 'staff').slice(0, 120),
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+
+      for (let i = 0; i < ops.length; i += 350) {
+        const chunk = ops.slice(i, i + 350);
+        const batch = writeBatch(db);
+        chunk.forEach((addOp) => addOp(batch));
+        await batch.commit();
+      }
+
+      await recordAuditLog(
+        'LEDGER_RECONCILE_IMPORT',
+        'ledger',
+        'royal_lagoon_sep_nov',
+        `Imported missing: ${ordersToCreate.length} orders, ${expensesToCreate.length} expenses, ${custodyToCreate.length} custody`
+      );
+      showToast(
+        lang === 'ar'
+          ? `تمت مقارنة وتسجيل ${totalCount} سجل ناقص بنجاح`
+          : `Synced ${totalCount} missing ledger records`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'ledger_batch_import');
+    }
+  };
+
   const handleDeleteOrder = async (order: CafeOrder) => {
     if (isDemoMode && !isStaff) {
       setOrders((prev) => prev.filter((o) => o.id !== order.id));
@@ -2919,6 +3072,7 @@ export default function App() {
               onDeleteExpense={handleDeleteExpense}
               onSaveCustody={handleSaveCustody}
               onDeleteCustody={handleDeleteCustody}
+              onBatchImportLedger={handleBatchImportLedger}
               onSaveCategory={handleSaveMenuCategory}
               onSaveMenuItem={handleSaveMenuItem}
               onDeleteMenuItem={handleDeleteMenuItem}
