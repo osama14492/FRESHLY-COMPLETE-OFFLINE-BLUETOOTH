@@ -48,6 +48,8 @@ import {
   Volume2,
   Wallet,
   Wifi,
+  WifiOff,
+  Server,
   X,
 } from 'lucide-react';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
@@ -122,6 +124,7 @@ import {
   saveReportToLocalArchive,
 } from '../utils/reportPrintAndExport';
 import { RoyalLagoonReconcileModal } from './RoyalLagoonReconcileModal';
+import { fetchLanInfo, LanHubInfo, NetworkMode } from '../utils/lanSync';
 
 const GITHUB_APK_WORKFLOW_YAML = `name: Build Updatable Android APK (FRESHLY)
 
@@ -331,6 +334,11 @@ jobs:
 
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(manifestPath, "utf8");
+            if (xml.includes("android:usesCleartextTraffic=\\"")) {
+              xml = xml.replace(/android:usesCleartextTraffic="[^"]*"/, "android:usesCleartextTraffic=\\"true\\"");
+            } else {
+              xml = xml.replace("<application", "<application\\n            android:usesCleartextTraffic=\\"true\\"");
+            }
             if (xml.includes("android:launchMode=\\"")) {
               xml = xml.replace(/android:launchMode="[^"]*"/, "android:launchMode=\\"singleTask\\"");
             } else {
@@ -525,8 +533,19 @@ interface AdminDashboardViewProps {
   isAdmin: boolean;
   isDemoMode: boolean;
   staffRole: StaffRole;
+  staffPermissions?: StaffPermissions;
   userEmail: string | null;
   userUid: string | null;
+  rememberedStaffEmail?: string | null;
+  offlineStaffUnlocked?: boolean;
+  onUnlockOfflineStaff?: () => void;
+  networkMode?: NetworkMode;
+  onChangeNetworkMode?: (mode: NetworkMode) => void;
+  lanServerUrl?: string;
+  onChangeLanServerUrl?: (url: string) => void;
+  lanConnected?: boolean;
+  lanHubInfo?: LanHubInfo | null;
+  isBrowserOnline?: boolean;
   staffMembers: StaffMember[];
   staffInvites: StaffInvite[];
   shifts: ShiftReport[];
@@ -701,8 +720,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   isAdmin,
   isDemoMode,
   staffRole,
+  staffPermissions,
   userEmail,
   userUid,
+  rememberedStaffEmail = null,
+  offlineStaffUnlocked = false,
+  onUnlockOfflineStaff,
+  networkMode = 'hybrid',
+  onChangeNetworkMode,
+  lanServerUrl = '',
+  onChangeLanServerUrl,
+  lanConnected = false,
+  lanHubInfo = null,
+  isBrowserOnline = true,
   staffMembers,
   staffInvites,
   shifts,
@@ -868,6 +898,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     return 'https://osama14492.github.io/Freshly-App-AI-Studio-/';
   });
   const [copiedBridgeHtml, setCopiedBridgeHtml] = useState(false);
+  const [lanUrlInput, setLanUrlInput] = useState<string>(lanServerUrl || '');
+  const [testingLan, setTestingLan] = useState<boolean>(false);
+  const [lanTestStatus, setLanTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [copiedLanUrl, setCopiedLanUrl] = useState<string | null>(null);
+  const [qrNetworkTarget, setQrNetworkTarget] = useState<'public' | 'lan'>('public');
   const activeTheme = useMemo(() => getAppTheme(settingsDraft.appTheme || settings.appTheme), [settingsDraft.appTheme, settings.appTheme]);
 
   const handleDownloadApkBundle = () => {
@@ -916,14 +951,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     if (userEmail?.toLowerCase() === 'okamel441@gmail.com') {
       return getDefaultPermissionsForRole('owner');
     }
-    return resolveEffectivePermissions(staffRole, currentStaffRecord?.permissions);
-  }, [isDemoMode, isAdmin, userEmail, staffRole, currentStaffRecord]);
+    return resolveEffectivePermissions(staffRole, staffPermissions || currentStaffRecord?.permissions);
+  }, [isDemoMode, isAdmin, userEmail, staffRole, staffPermissions, currentStaffRecord]);
 
   const canManageCatalog = effectivePerms.menu || effectivePerms.settings || effectivePerms.staff;
   const canEditInvoices = effectivePerms.pos || effectivePerms.orders || effectivePerms.expenses;
   const canManageCustody = effectivePerms.custody;
   const canManageStaff = effectivePerms.staff;
   const canSeedCloud = isAdmin && (staffRole === 'owner' || effectivePerms.settings);
+
+  React.useEffect(() => {
+    setLanUrlInput(lanServerUrl || '');
+  }, [lanServerUrl]);
 
   React.useEffect(() => {
     setSettingsDraft(settings);
@@ -1322,6 +1361,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </span>
               </a>
             )}
+            {rememberedStaffEmail && onUnlockOfflineStaff && (
+              <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2 text-start">
+                <div className="text-xs font-bold text-emerald-900">
+                  {lang === 'ar'
+                    ? `الحساب المحفوظ للعمل بدون إنترنت / شبكة داخلية: ${rememberedStaffEmail}`
+                    : `Saved Staff Session for Offline / LAN Work: ${rememberedStaffEmail}`}
+                </div>
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  {lang === 'ar'
+                    ? 'افتح لوحة الكاشير والإدارة ببياناتك وأسعارك الحقيقية فوراً حتى بدون اتصال بالإنترنت، وسيتم رفع أي تغييرات تلقائياً فور عودة الشبكة.'
+                    : 'Open your real Cashier & Management dashboard immediately without internet. Changes queue and sync automatically when online.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={onUnlockOfflineStaff}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:bg-emerald-700 transition-colors cursor-pointer"
+                >
+                  <Wifi className="w-4 h-4" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'متابعة بالحساب المحفوظ (بدون إنترنت / شبكة داخلية)'
+                      : 'Continue Offline / LAN with Saved Account'}
+                  </span>
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={onEnableDemo}
@@ -1429,10 +1494,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       }
     }
 
+    const lanUrlForFooter =
+      lanHubInfo?.primaryLanUrl || lanServerUrl || (typeof window !== 'undefined' ? window.location.origin : '');
     const titleText = (settingsDraft.qrTitle || settingsDraft.cafeName || 'FRESHLY · Premier Beveridge Co').slice(0, 48);
-    const subtitleText = (settingsDraft.qrSubtitle || `${t.singleQrLabel} · ${t.noLoginBadge}`).slice(0, 72);
+    const subtitleText = (
+      settingsDraft.qrSubtitle ||
+      (qrNetworkTarget === 'lan'
+        ? lang === 'ar'
+          ? 'منيو الشبكة الداخلية (بدون إنترنت)'
+          : 'Local Wi-Fi Menu (Offline LAN)'
+        : `${t.singleQrLabel} · ${t.noLoginBadge}`)
+    ).slice(0, 72);
     const headlineText = (settingsDraft.qrHeadline || t.qrDefaultHeadline).slice(0, 64);
-    const footerText = (settingsDraft.qrFooterText || t.qrDefaultFooter).slice(0, 80);
+    const footerText = (
+      qrNetworkTarget === 'lan' && lanUrlForFooter
+        ? `${lanUrlForFooter.replace(/\/+$/, '')}/`
+        : settingsDraft.qrFooterText || t.qrDefaultFooter
+    ).slice(0, 80);
 
     ctx.fillStyle = activeTheme.primaryHex;
     ctx.font = 'bold 24px Outfit, sans-serif';
@@ -1455,7 +1533,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     ctx.fillText(footerText, 260, qrTop + 356);
 
     const link = document.createElement('a');
-    link.download = `Freshly_Premier_Beveridge_Co_Unified_QR.png`;
+    link.download =
+      qrNetworkTarget === 'lan'
+        ? 'Freshly_LAN_WiFi_Menu_QR.png'
+        : 'Freshly_Premier_Beveridge_Co_Unified_QR.png';
     link.href = exportCanvas.toDataURL('image/png');
     link.click();
   };
@@ -1707,6 +1788,43 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </span>
               <span className="px-2.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#0B4F6C]">
                 {roleLabels[staffRole]}
+              </span>
+              {offlineStaffUnlocked && (
+                <span className="px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
+                  {lang === 'ar' ? 'جلسة محلية محفوظة' : 'Offline Session'}
+                </span>
+              )}
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border text-[11px] font-bold ${
+                  lanConnected && networkMode !== 'cloud'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : isBrowserOnline && networkMode !== 'lan'
+                    ? 'bg-sky-50 border-sky-200 text-[#0284C7]'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                {lanConnected && networkMode !== 'cloud' ? (
+                  <>
+                    <Server className="w-3 h-3" />
+                    <span>
+                      {isBrowserOnline && networkMode === 'hybrid'
+                        ? lang === 'ar'
+                          ? 'إنترنت + شبكة داخلية (LAN)'
+                          : 'Online + LAN Hub'
+                        : t.networkStatusLan}
+                    </span>
+                  </>
+                ) : isBrowserOnline && networkMode !== 'lan' ? (
+                  <>
+                    <Wifi className="w-3 h-3" />
+                    <span>{t.networkStatusOnline}</span>
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="w-3 h-3" />
+                    <span>{t.networkStatusOffline}</span>
+                  </>
+                )}
               </span>
             </div>
             <div className="text-xs text-slate-500">
@@ -3868,13 +3986,62 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {/* TAB 5: UNIFIED SINGLE QR STUDIO & FULL CARD CUSTOMIZATION */}
-      {activeTab === 'qr' && effectivePerms.menu && (
+      {activeTab === 'qr' && effectivePerms.menu && (() => {
+        const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+        const isLocalOrigin =
+          /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(
+            currentOrigin
+          );
+        const lanQrOrigin =
+          lanHubInfo?.primaryLanUrl || lanServerUrl || (isLocalOrigin ? currentOrigin : '');
+        const activeQrUrl =
+          qrNetworkTarget === 'lan' && lanQrOrigin
+            ? `${lanQrOrigin.replace(/\/+$/, '')}/`
+            : qrUrl;
+
+        return (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-sky-100 rounded-2xl p-6 space-y-5">
             <div>
               <h3 className="text-base font-bold text-[#06283D]">{t.qrStudioTitle}</h3>
               <p className="text-xs text-slate-500 mt-1">{t.qrStudioSub}</p>
             </div>
+
+            {/* Public Online QR vs Local Wi-Fi LAN QR Selector */}
+            <div className="grid grid-cols-2 gap-2 p-1.5 rounded-xl bg-[#F4FAFC] border border-sky-100">
+              <button
+                type="button"
+                onClick={() => setQrNetworkTarget('public')}
+                className={`min-h-[38px] px-2.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  qrNetworkTarget === 'public'
+                    ? 'bg-[#0B4F6C] text-white shadow-xs'
+                    : 'text-[#06283D] hover:bg-white'
+                }`}
+              >
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'ar' ? 'الباركود الموحد (إنترنت)' : 'Public Cloud QR'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQrNetworkTarget('lan')}
+                className={`min-h-[38px] px-2.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  qrNetworkTarget === 'lan'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-[#06283D] hover:bg-white'
+                }`}
+              >
+                <Server className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'ar' ? 'باركود الشبكة الداخلية (بدون نت)' : 'Offline LAN Wi-Fi QR'}</span>
+              </button>
+            </div>
+
+            {qrNetworkTarget === 'lan' && !lanQrOrigin && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                {lang === 'ar'
+                  ? 'لم يتم تحديد عنوان خادم الشبكة الداخلية بعد. انتقل إلى الإعدادات > وضع العمل بدون إنترنت والشبكة الداخلية وأدخل عنوان جهاز الكاشير (مثل http://192.168.1.50:3000).'
+                  : 'No LAN Hub URL detected yet. Configure your Cashier PC LAN Hub address in Settings (e.g. http://192.168.1.50:3000).'}
+              </div>
+            )}
 
             {/* Print-ready Single Unified QR Card */}
             <div
@@ -3896,19 +4063,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   {settingsDraft.qrTitle?.trim() || settingsDraft.cafeName}
                 </div>
                 <div className="text-xs text-slate-600">
-                  {settingsDraft.qrSubtitle?.trim() || `${t.singleQrLabel} · ${t.noLoginBadge}`}
+                  {settingsDraft.qrSubtitle?.trim() ||
+                    (qrNetworkTarget === 'lan'
+                      ? lang === 'ar'
+                        ? 'منيو الشبكة الداخلية (Wi-Fi المقهى بدون إنترنت)'
+                        : 'Local Wi-Fi Menu (No Internet Needed)'
+                      : `${t.singleQrLabel} · ${t.noLoginBadge}`)}
                 </div>
                 <div className="flex justify-center py-2">
-                  <QRCodeSVG value={qrUrl} size={185} fgColor={activeTheme.primaryHex} />
+                  <QRCodeSVG value={activeQrUrl} size={185} fgColor={activeTheme.primaryHex} />
                 </div>
                 <div ref={qrCanvasWrapperRef} className="hidden">
-                  <QRCodeCanvas value={qrUrl} size={300} fgColor={activeTheme.primaryHex} />
+                  <QRCodeCanvas value={activeQrUrl} size={300} fgColor={activeTheme.primaryHex} />
                 </div>
                 <div className="text-xs font-extrabold uppercase tracking-wide" style={{ color: activeTheme.accentHex }}>
                   {settingsDraft.qrHeadline?.trim() || t.qrDefaultHeadline}
                 </div>
-                <div className="text-[11px] font-mono-tabular text-slate-600 break-all">
-                  {settingsDraft.qrFooterText?.trim() || qrUrl}
+                <div className="text-[11px] font-mono-tabular text-slate-600 break-all" dir="ltr">
+                  {qrNetworkTarget === 'lan' ? activeQrUrl : settingsDraft.qrFooterText?.trim() || activeQrUrl}
                 </div>
               </div>
             </div>
@@ -4207,7 +4379,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 6: SMART EXCLUSIVE DEALS, TODAY'S OFFERS TEXT & NOTIFICATIONS */}
       {activeTab === 'deals' && effectivePerms.deals && (
@@ -4976,6 +5149,286 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               )}
             </div>
           </form>
+
+          {/* Offline Mode & Internal Local Network (LAN Hub) Settings */}
+          <div className="bg-white border border-sky-100 rounded-2xl p-6 shadow-xs space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-700">
+                  <Server className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#06283D]">
+                    {lang === 'ar'
+                      ? 'العمل بدون إنترنت والشبكة الداخلية (LAN Hub + Offline)'
+                      : 'Offline Mode & Internal Wi-Fi Network (LAN Hub)'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {lang === 'ar'
+                      ? 'تشغيل الكاشير والمطبخ وهواتف العملاء على نفس شبكة Wi-Fi أو الهوتسبوت بدون إنترنت، مع مزامنة تلقائية مع السحابة فور توفر الإنترنت.'
+                      : 'Run Cashier, Kitchen & Customer phones over local Wi-Fi/Hotspot with zero internet, plus automatic cloud sync whenever internet returns.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onSyncOfflineQueue}
+                className="min-h-[38px] px-3.5 rounded-xl bg-[#0B4F6C] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#06283D] cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'ar'
+                    ? `مزامنة الآن (${pendingSyncCount + (lanHubInfo?.counts.unsyncedOrders || 0)})`
+                    : `Sync Now (${pendingSyncCount + (lanHubInfo?.counts.unsyncedOrders || 0)})`}
+                </span>
+              </button>
+            </div>
+
+            {/* Connection Status Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#F4FAFC] border border-sky-100 flex items-center justify-between">
+                <span className="font-medium text-[#06283D]">
+                  {lang === 'ar' ? 'حالة الإنترنت (السحابة)' : 'Internet (Cloud)'}
+                </span>
+                <span className={`font-bold ${isBrowserOnline ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {isBrowserOnline
+                    ? lang === 'ar'
+                      ? 'متصل'
+                      : 'Online'
+                    : lang === 'ar'
+                    ? 'غير متصل'
+                    : 'Offline'}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F4FAFC] border border-sky-100 flex items-center justify-between">
+                <span className="font-medium text-[#06283D]">
+                  {lang === 'ar' ? 'خادم الشبكة الداخلية (LAN)' : 'Internal LAN Hub'}
+                </span>
+                <span className={`font-bold ${lanConnected ? 'text-emerald-700' : 'text-slate-500'}`}>
+                  {lanConnected
+                    ? lang === 'ar'
+                      ? `متصل (${lanHubInfo?.sseClients || 1})`
+                      : `Connected (${lanHubInfo?.sseClients || 1})`
+                    : lang === 'ar'
+                    ? 'غير متصل'
+                    : 'Not Connected'}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F4FAFC] border border-sky-100 flex items-center justify-between">
+                <span className="font-medium text-[#06283D]">
+                  {lang === 'ar' ? 'عمليات بانتظار الرفع' : 'Pending Cloud Sync'}
+                </span>
+                <span className="font-mono-tabular font-bold text-[#0B4F6C]">
+                  {pendingSyncCount +
+                    (lanHubInfo?.counts.unsyncedOrders || 0) +
+                    (lanHubInfo?.counts.unsyncedExpenses || 0) +
+                    (lanHubInfo?.counts.unsyncedCustody || 0)}
+                </span>
+              </div>
+            </div>
+
+            {/* 3-Way Network Mode Selector */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-[#06283D]">
+                {lang === 'ar' ? 'وضع التشغيل والشبكة:' : 'Active Network Mode:'}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                {[
+                  {
+                    id: 'hybrid' as NetworkMode,
+                    titleAr: 'هجين: إنترنت + شبكة داخلية (موصى به)',
+                    titleEn: 'Hybrid: Cloud + LAN (Recommended)',
+                    descAr: 'يعمل في الحالتين معاً ويزامن الطلبات والأسعار تلقائياً.',
+                    descEn: 'Works both online & on local Wi-Fi with automatic bidirectional sync.',
+                  },
+                  {
+                    id: 'lan' as NetworkMode,
+                    titleAr: 'شبكة داخلية فقط (بدون إنترنت)',
+                    titleEn: 'Internal LAN Only (Offline Wi-Fi)',
+                    descAr: 'يعتمد كلياً على الشبكة الداخلية والتخزين المحلي دون انتظار الإنترنت.',
+                    descEn: 'Zero internet wait; instant local Wi-Fi hub & cache operation.',
+                  },
+                  {
+                    id: 'cloud' as NetworkMode,
+                    titleAr: 'إنترنت وسحابة فقط',
+                    titleEn: 'Internet / Cloud Only',
+                    descAr: 'اتصال مباشر بقاعدة بيانات السحابة (Firebase) بدون خادم محلي.',
+                    descEn: 'Direct Cloud Firestore sync without local LAN hub.',
+                  },
+                ].map((opt) => {
+                  const selected = networkMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeNetworkMode?.(opt.id)}
+                      className={`p-3 rounded-xl border-2 text-start transition-all cursor-pointer ${
+                        selected
+                          ? 'border-[#0284C7] bg-sky-50/70 shadow-xs'
+                          : 'border-sky-100 bg-[#F8FBFD] hover:border-sky-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#06283D]">
+                          {lang === 'ar' ? opt.titleAr : opt.titleEn}
+                        </span>
+                        {selected && <CheckCircle2 className="w-4 h-4 text-[#0284C7] shrink-0" />}
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                        {lang === 'ar' ? opt.descAr : opt.descEn}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* LAN Hub Server URL & Auto-Detected IPs */}
+            <div className="p-4 rounded-xl bg-[#F4FAFC] border border-sky-100 space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#06283D] mb-1">
+                  {lang === 'ar'
+                    ? 'عنوان جهاز الخادم على الشبكة الداخلية (لربط تطبيق الأندرويد والأجهزة الأخرى)'
+                    : 'Cashier LAN Hub URL (to link Android APK & other Wi-Fi devices)'}
+                </label>
+                <p className="text-[11px] text-slate-600">
+                  {lang === 'ar'
+                    ? 'شغّل النظام على كمبيوتر الكاشير بنفس شبكة Wi-Fi، ثم أدخل عنوانه المحلي هنا في تطبيق الأندرويد أو التابلت (مثال: http://192.168.1.50:3000).'
+                    : 'Run the server on the Cashier PC on the same Wi-Fi, then enter its LAN IP URL here inside Android APKs or kitchen tablets (e.g. http://192.168.1.50:3000).'}
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={lanUrlInput}
+                  onChange={(e) => setLanUrlInput(e.target.value)}
+                  placeholder="http://192.168.1.50:3000"
+                  className="flex-1 min-h-[40px] px-3 rounded-xl border border-sky-200 bg-white text-xs font-mono-tabular text-[#06283D]"
+                />
+                <button
+                  type="button"
+                  disabled={testingLan}
+                  onClick={async () => {
+                    setTestingLan(true);
+                    setLanTestStatus(null);
+                    try {
+                      onChangeLanServerUrl?.(lanUrlInput);
+                      const info = await fetchLanInfo(lanUrlInput);
+                      if (info) {
+                        setLanTestStatus({
+                          ok: true,
+                          msg:
+                            lang === 'ar'
+                              ? `تم الاتصال بنجاح بخادم الشبكة (${info.primaryLanUrl || lanUrlInput}) · الطلبات: ${info.counts.orders}`
+                              : `Connected to LAN Hub (${info.primaryLanUrl || lanUrlInput}) · Orders: ${info.counts.orders}`,
+                        });
+                      } else {
+                        setLanTestStatus({
+                          ok: false,
+                          msg:
+                            lang === 'ar'
+                              ? 'تعذر الوصول لعنوان الخادم المحدد — تأكد أن الأجهزة على نفس الواي فاي وأن الخادم يعمل.'
+                              : 'Could not reach LAN Hub at that URL — ensure devices share the same Wi-Fi and the server is running.',
+                        });
+                      }
+                    } finally {
+                      setTestingLan(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Wifi className="w-3.5 h-3.5" />
+                  <span>
+                    {testingLan
+                      ? lang === 'ar'
+                        ? 'جاري الاختبار...'
+                        : 'Testing...'
+                      : lang === 'ar'
+                      ? 'حفظ واختبار الاتصال'
+                      : 'Save & Test LAN'}
+                  </span>
+                </button>
+                {lanUrlInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLanUrlInput('');
+                      onChangeLanServerUrl?.('');
+                      setLanTestStatus(null);
+                    }}
+                    className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'تلقائي' : 'Auto'}
+                  </button>
+                )}
+              </div>
+
+              {lanTestStatus && (
+                <div
+                  className={`p-2.5 rounded-lg text-xs font-semibold ${
+                    lanTestStatus.ok
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {lanTestStatus.msg}
+                </div>
+              )}
+
+              {lanHubInfo && lanHubInfo.lanUrls.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-bold text-[#06283D]">
+                    {lang === 'ar'
+                      ? 'عناوين هذا الخادم المكتشفة على الشبكة الداخلية:'
+                      : 'Detected Local Wi-Fi URLs on this Hub:'}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {lanHubInfo.lanUrls.map((entry) => (
+                      <div
+                        key={entry.url}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-sky-200 text-[11px]"
+                      >
+                        <code dir="ltr" className="font-mono-tabular font-bold text-[#0B4F6C]">
+                          {entry.url}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLanUrlInput(entry.url);
+                            onChangeLanServerUrl?.(entry.url);
+                          }}
+                          className="px-2 py-0.5 rounded bg-sky-50 text-[#0284C7] font-bold hover:bg-sky-100 cursor-pointer"
+                        >
+                          {lang === 'ar' ? 'تطبيق' : 'Use'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                              navigator.clipboard.writeText(entry.url);
+                              setCopiedLanUrl(entry.url);
+                              setTimeout(() => setCopiedLanUrl(null), 2000);
+                            }
+                          }}
+                          className="p-1 text-slate-500 hover:text-[#0B4F6C] cursor-pointer"
+                          title="Copy"
+                        >
+                          {copiedLanUrl === entry.url ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
 
           {/* Mobile App / PWA & Android APK Readiness (Admin / Cashier Settings Only) */}
           <div className="bg-white border border-sky-100 rounded-2xl p-6 shadow-xs space-y-5">

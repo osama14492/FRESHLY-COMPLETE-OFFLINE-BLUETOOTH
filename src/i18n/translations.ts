@@ -269,6 +269,10 @@ export interface Translations {
   qrDefaultFooter: string;
   appThemesSectionTitle: string;
   appThemesSectionSub: string;
+  lanConnectedBanner: string;
+  networkStatusOnline: string;
+  networkStatusLan: string;
+  networkStatusOffline: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -533,6 +537,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
     appThemesSectionTitle: 'تغيير ثيم وألوان التطبيق والمنيو',
     appThemesSectionSub: 'اختر الشكل والألوان المناسبة لهوية المنيو والتطبيق وسيتم تطبيقها فوراً بعد الحفظ.',
+    lanConnectedBanner: 'متصل بالشبكة الداخلية للمقهى (بدون إنترنت) — الطلبات والمزامنة تعمل مباشرة بين الأجهزة.',
+    networkStatusOnline: 'متصل بالإنترنت',
+    networkStatusLan: 'شبكة داخلية (LAN)',
+    networkStatusOffline: 'بدون إنترنت (محلي)',
   },
   en: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -795,6 +803,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
     appThemesSectionTitle: 'App & Menu Theme Studio',
     appThemesSectionSub: 'Choose a visual theme and color palette for the entire app and customer menu.',
+    lanConnectedBanner: 'Connected to Café Internal Network (LAN) — orders sync live without internet.',
+    networkStatusOnline: 'Online (Cloud)',
+    networkStatusLan: 'Internal LAN',
+    networkStatusOffline: 'Offline Local',
   },
   fr: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -1057,6 +1069,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
     appThemesSectionTitle: 'Thèmes & Couleurs du Menu',
     appThemesSectionSub: 'Choisissez un thème visuel pour l’application et le menu client.',
+    lanConnectedBanner: 'Connecté au réseau local (LAN) — commandes en direct sans Internet.',
+    networkStatusOnline: 'En ligne (Cloud)',
+    networkStatusLan: 'Réseau local (LAN)',
+    networkStatusOffline: 'Hors ligne (Local)',
   },
   de: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -1319,6 +1335,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
     appThemesSectionTitle: 'App- & Menü-Themes',
     appThemesSectionSub: 'Wählen Sie ein Farbthema für die gesamte App und das Kundenmenü.',
+    lanConnectedBanner: 'Mit internem Café-Netzwerk (LAN) verbunden — Live-Bestellungen ohne Internet.',
+    networkStatusOnline: 'Online (Cloud)',
+    networkStatusLan: 'Internes LAN',
+    networkStatusOffline: 'Offline Lokal',
   },
   ru: {
     brandFallback: 'FRESHLY · Premier Beveridge Co',
@@ -1581,5 +1601,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     qrDefaultFooter: 'EGP · EUR · USD  |  AR · EN · FR · DE · RU',
     appThemesSectionTitle: 'Темы оформления и цвета меню',
     appThemesSectionSub: 'Выберите цветовую тему для всего приложения и меню гостей.',
+    lanConnectedBanner: 'Подключено к локальной сети кафе (LAN) — заказы работают без Интернета.',
+    networkStatusOnline: 'Онлайн (Облако)',
+    networkStatusLan: 'Локальная сеть (LAN)',
+    networkStatusOffline: 'Оффлайн (Локально)',
   },
 };

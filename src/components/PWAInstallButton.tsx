@@ -66,16 +66,44 @@ export const PWAInstallButton: React.FC<{ lang: Language }> = ({ lang }) => {
   return null;
 };
 
-export const OfflineIndicator: React.FC<{ lang: Language }> = ({ lang }) => {
+export const OfflineIndicator: React.FC<{
+  lang: Language;
+  lanConnected?: boolean;
+  networkMode?: 'hybrid' | 'lan' | 'cloud';
+  pendingSyncCount?: number;
+}> = ({ lang, lanConnected = false, networkMode = 'hybrid', pendingSyncCount = 0 }) => {
   const isOnline = useOnlineStatus();
   const t = TRANSLATIONS[lang];
 
-  if (isOnline) return null;
+  if (isOnline && networkMode !== 'lan' && pendingSyncCount === 0) return null;
 
-  return (
-    <div className="fixed bottom-20 left-4 right-4 md:left-auto md:right-6 md:bottom-6 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
-      <WifiOff className="w-4 h-4 shrink-0" />
-      <span>{t.offlineBanner}</span>
-    </div>
-  );
+  if (networkMode === 'lan' || (!isOnline && lanConnected)) {
+    return (
+      <div className="no-print fixed bottom-20 left-4 right-4 md:left-auto md:right-6 md:bottom-6 z-50 flex items-center gap-2 rounded-xl bg-[#0B4F6C] border border-sky-400/40 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+        <span>{t.lanConnectedBanner}</span>
+        {pendingSyncCount > 0 && (
+          <span className="px-2 py-0.5 rounded-full bg-amber-400 text-[#05384C] font-bold tabular-nums">
+            +{pendingSyncCount}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (!isOnline) {
+    return (
+      <div className="no-print fixed bottom-20 left-4 right-4 md:left-auto md:right-6 md:bottom-6 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+        <WifiOff className="w-4 h-4 shrink-0" />
+        <span>{t.offlineBanner}</span>
+        {pendingSyncCount > 0 && (
+          <span className="px-2 py-0.5 rounded-full bg-white text-amber-800 font-bold tabular-nums">
+            +{pendingSyncCount}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return null;
 };

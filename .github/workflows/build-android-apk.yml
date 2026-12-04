@@ -206,6 +206,11 @@ jobs:
 
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(manifestPath, "utf8");
+            if (xml.includes("android:usesCleartextTraffic=\"")) {
+              xml = xml.replace(/android:usesCleartextTraffic="[^"]*"/, "android:usesCleartextTraffic=\"true\"");
+            } else {
+              xml = xml.replace("<application", "<application\n            android:usesCleartextTraffic=\"true\"");
+            }
             if (xml.includes("android:launchMode=\"")) {
               xml = xml.replace(/android:launchMode="[^"]*"/, "android:launchMode=\"singleTask\"");
             } else {

@@ -18,10 +18,49 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  clearRememberedStaff,
   enqueueOfflineAction,
   getOfflineQueue,
+  loadOfflineSnapshot,
+  loadRememberedStaff,
+  RememberedStaffSession,
   removeOfflineAction,
+  saveOfflineSnapshot,
+  saveRememberedStaff,
 } from './utils/offlineQueue';
+import {
+  bootstrapLanState,
+  deleteLanCustody,
+  deleteLanExpense,
+  deleteLanInventory,
+  deleteLanMenuItem,
+  deleteLanOrder,
+  fetchLanInfo,
+  fetchLanState,
+  getNetworkMode,
+  getSavedLanServerUrl,
+  LanHubInfo,
+  lookupLanOrder,
+  markLanRecordsSynced,
+  NetworkMode,
+  normalizeLanBaseUrl,
+  patchLanOrder,
+  postLanCategory,
+  postLanCustody,
+  postLanDeal,
+  postLanExpense,
+  postLanInventory,
+  postLanMenuItem,
+  postLanOrder,
+  postLanReview,
+  postLanSettings,
+  postLanShift,
+  resolveActiveLanBaseUrl,
+  setNetworkMode as persistNetworkMode,
+  setSavedLanServerUrl as persistLanServerUrl,
+  subscribeLanEvents,
+} from './utils/lanSync';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import { Clock, Globe, Home, Info, Lock, QrCode, ShoppingCart } from 'lucide-react';
 import {
   ADMIN_EMAIL,
@@ -136,6 +175,50 @@ function safeNotificationsGranted(): boolean {
   }
 }
 
+function withNetworkTimeout<T>(promise: Promise<T>, ms = 3500): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('network_timeout'));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function isNetworkFailure(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('deadline') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted')
+  );
+}
+
+function mergeById<T extends { id: string }>(current: T[], incoming: T[], prependNew = true): T[] {
+  const map = new Map<string, T>();
+  for (const item of current) {
+    if (item?.id) map.set(item.id, item);
+  }
+  for (const item of incoming) {
+    if (item?.id) map.set(item.id, { ...(map.get(item.id) || {}), ...item });
+  }
+  const merged = Array.from(map.values());
+  if (!prependNew) return merged;
+  return merged;
+}
+
 export default function App() {
   const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const isApkAuthBridge = params.get('apkAuth') === '1';
@@ -160,35 +243,66 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>(params.get('track') ? 'tracker' : 'menu');
   const [tableNumber, setTableNumber] = useState<string>(initialTable);
 
-  // Auth & Staff RBAC state
+  const initialSnapshotRef = useRef(loadOfflineSnapshot());
+  const isBrowserOnline = useOnlineStatus();
+
+  // Auth & Staff RBAC state (supports Cloud Auth + Offline/LAN Remembered Staff Session)
   const [user, setUser] = useState<User | null>(null);
   const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
   const [staffPermissions, setStaffPermissions] = useState<StaffPermissions | null>(null);
+  const [rememberedStaff, setRememberedStaff] = useState<RememberedStaffSession | null>(() => loadRememberedStaff());
+  const [offlineStaffUnlocked, setOfflineStaffUnlocked] = useState<boolean>(false);
   const [demoRole, setDemoRole] = useState<StaffRole>('owner');
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => safeNotificationsGranted());
 
-  const isStaff = staffRole !== null;
-  const isOwnerOrManager = staffRole === 'owner' || staffRole === 'manager';
-  const effectiveRole: StaffRole = staffRole ?? demoRole;
+  // Network Mode & Local Internal LAN Hub State
+  const [networkMode, setNetworkModeState] = useState<NetworkMode>(() => getNetworkMode());
+  const [lanServerUrl, setLanServerUrlState] = useState<string>(() => getSavedLanServerUrl());
+  const [lanConnected, setLanConnected] = useState<boolean>(false);
+  const [lanHubInfo, setLanHubInfo] = useState<LanHubInfo | null>(null);
 
-  // Domain State (seeded initially and synced live with Firestore)
-  const [settings, setSettings] = useState<CafeSettings>(DEFAULT_SETTINGS);
-  const [categories, setCategories] = useState<MenuCategory[]>(INITIAL_CATEGORIES);
-  const [items, setItems] = useState<MenuItem[]>(INITIAL_MENU_ITEMS);
-  const [reviews, setReviews] = useState<ItemReview[]>(INITIAL_REVIEWS);
-  const [deals, setDeals] = useState<ExclusiveDeal[]>(INITIAL_DEALS);
-  const [orders, setOrders] = useState<CafeOrder[]>([]);
-  const [inventory, setInventory] = useState<InventoryItem[]>(INITIAL_INVENTORY);
+  const effectiveStaffRole: StaffRole | null =
+    staffRole ?? (offlineStaffUnlocked && rememberedStaff ? rememberedStaff.role : null);
+  const effectiveStaffPermissions: StaffPermissions | null =
+    staffPermissions ?? (offlineStaffUnlocked && rememberedStaff ? rememberedStaff.permissions : null);
+  const isStaff = effectiveStaffRole !== null;
+  const isCloudStaff = staffRole !== null;
+  const isPureDemo = isDemoMode && !isStaff;
+  const isOwnerOrManager = effectiveStaffRole === 'owner' || effectiveStaffRole === 'manager';
+  const effectiveRole: StaffRole = effectiveStaffRole ?? demoRole;
+  const canUseCloud = networkMode !== 'lan' && isBrowserOnline;
+  const activeLanBase =
+    networkMode === 'cloud' ? '' : normalizeLanBaseUrl(lanServerUrl) || resolveActiveLanBaseUrl();
+
+  // Domain State (hydrated immediately from local persistent snapshot, then synced live with Firestore & LAN)
+  const snap0 = initialSnapshotRef.current;
+  const [settings, setSettings] = useState<CafeSettings>(() => snap0?.settings || DEFAULT_SETTINGS);
+  const [categories, setCategories] = useState<MenuCategory[]>(() =>
+    snap0?.categories?.length ? snap0.categories : INITIAL_CATEGORIES
+  );
+  const [items, setItems] = useState<MenuItem[]>(() =>
+    snap0?.items?.length ? snap0.items : INITIAL_MENU_ITEMS
+  );
+  const [reviews, setReviews] = useState<ItemReview[]>(() =>
+    snap0?.reviews?.length ? snap0.reviews : INITIAL_REVIEWS
+  );
+  const [deals, setDeals] = useState<ExclusiveDeal[]>(() =>
+    snap0?.deals?.length ? snap0.deals : INITIAL_DEALS
+  );
+  const [orders, setOrders] = useState<CafeOrder[]>(() => snap0?.orders || []);
+  const [inventory, setInventory] = useState<InventoryItem[]>(() =>
+    snap0?.inventory?.length ? snap0.inventory : INITIAL_INVENTORY
+  );
   const [backups, setBackups] = useState<CloudBackup[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
-  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
-  const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([]);
-  const [shifts, setShifts] = useState<ShiftReport[]>([]);
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() => snap0?.staffMembers || []);
+  const [staffInvites, setStaffInvites] = useState<StaffInvite[]>(() => snap0?.staffInvites || []);
+  const [shifts, setShifts] = useState<ShiftReport[]>(() => snap0?.shifts || []);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
-  const [custodyRecords, setCustodyRecords] = useState<CustodyRecord[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseItem[]>(() => snap0?.expenses || []);
+  const [custodyRecords, setCustodyRecords] = useState<CustodyRecord[]>(() => snap0?.custodyRecords || []);
 
   const [activeOrderId, setActiveOrderId] = useState<string | null>(initialTrackId);
   const [activeOrder, setActiveOrder] = useState<CafeOrder | null>(null);
@@ -406,9 +520,11 @@ export default function App() {
     setTimeout(() => setToastMsg((curr) => (curr === msg ? null : curr)), 3500);
   };
 
-  // Startup connection check & Auth listener (supports pre-created Staff Invites auto-claim)
+  // Startup connection check & Auth listener (supports pre-created Staff Invites + Offline Remembered Staff)
   useEffect(() => {
-    testConnection();
+    if (networkMode !== 'lan') {
+      testConnection();
+    }
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       if (!u) {
@@ -417,9 +533,21 @@ export default function App() {
         return;
       }
       if ((u.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase() && u.emailVerified) {
+        const ownerPerms = resolveEffectivePermissions('owner');
         setAuthErrorMsg(null);
         setStaffRole('owner');
-        setStaffPermissions(resolveEffectivePermissions('owner'));
+        setStaffPermissions(ownerPerms);
+        setOfflineStaffUnlocked(false);
+        const sess: RememberedStaffSession = {
+          uid: u.uid,
+          email: u.email || ADMIN_EMAIL,
+          displayName: u.displayName || 'Owner',
+          role: 'owner',
+          permissions: ownerPerms,
+          savedAt: new Date().toISOString(),
+        };
+        setRememberedStaff(sess);
+        saveRememberedStaff(sess);
         return;
       }
       try {
@@ -427,6 +555,7 @@ export default function App() {
         if (adminSnap.exists() && u.emailVerified) {
           const data = adminSnap.data() as {
             role?: string;
+            displayName?: string;
             active?: boolean;
             permissions?: Partial<StaffPermissions>;
           };
@@ -437,8 +566,20 @@ export default function App() {
           }
           const role = data.role;
           if (role === 'owner' || role === 'manager' || role === 'cashier' || role === 'barista') {
+            const perms = resolveEffectivePermissions(role, data.permissions);
             setStaffRole(role);
-            setStaffPermissions(resolveEffectivePermissions(role, data.permissions));
+            setStaffPermissions(perms);
+            setOfflineStaffUnlocked(false);
+            const sess: RememberedStaffSession = {
+              uid: u.uid,
+              email: u.email || '',
+              displayName: data.displayName || u.displayName || undefined,
+              role,
+              permissions: perms,
+              savedAt: new Date().toISOString(),
+            };
+            setRememberedStaff(sess);
+            saveRememberedStaff(sess);
             return;
           }
         }
@@ -466,6 +607,17 @@ export default function App() {
             });
             setStaffRole(inv.role);
             setStaffPermissions(claimedPerms);
+            setOfflineStaffUnlocked(false);
+            const sess: RememberedStaffSession = {
+              uid: u.uid,
+              email: u.email,
+              displayName: inv.displayName || u.displayName || undefined,
+              role: inv.role,
+              permissions: claimedPerms,
+              savedAt: new Date().toISOString(),
+            };
+            setRememberedStaff(sess);
+            saveRememberedStaff(sess);
             return;
           }
         }
@@ -477,10 +629,47 @@ export default function App() {
       }
     });
     return () => unsubAuth();
-  }, []);
+  }, [networkMode]);
 
-  // Public Storefront Listeners (No Login Needed)
+  // Persist local full snapshot continuously (debounced) so offline startup retains all prices, settings & records
   useEffect(() => {
+    const timer = setTimeout(() => {
+      saveOfflineSnapshot({
+        savedAt: new Date().toISOString(),
+        settings,
+        categories,
+        items,
+        deals,
+        reviews,
+        inventory,
+        orders: orders.slice(0, 600),
+        expenses: expenses.slice(0, 600),
+        custodyRecords: custodyRecords.slice(0, 300),
+        shifts: shifts.slice(0, 120),
+        staffMembers,
+        staffInvites,
+      });
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [
+    settings,
+    categories,
+    items,
+    deals,
+    reviews,
+    inventory,
+    orders,
+    expenses,
+    custodyRecords,
+    shifts,
+    staffMembers,
+    staffInvites,
+  ]);
+
+  // Public Storefront Listeners (No Login Needed; skipped only when explicitly locked to LAN-only mode)
+  useEffect(() => {
+    if (networkMode === 'lan') return undefined;
+
     const unsubSettings = onSnapshot(
       doc(db, 'cafe_settings', 'storefront'),
       (snap) => {
@@ -580,11 +769,11 @@ export default function App() {
       unsubReviews();
       unsubDeals();
     };
-  }, []);
+  }, [networkMode]);
 
   // Single Active Order Tracker Listener (No Login Needed via get by ID)
   useEffect(() => {
-    if (!activeOrderId) return;
+    if (!activeOrderId || networkMode === 'lan') return undefined;
     const unsubOrder = onSnapshot(
       doc(db, 'orders', activeOrderId),
       (snap) => {
@@ -616,25 +805,25 @@ export default function App() {
       }
     );
     return () => unsubOrder();
-  }, [activeOrderId, settings.cafeName, settings.soundAlertsEnabled, settings.orderAlertTone, t.statusReady, t.roomLabel]);
+  }, [activeOrderId, networkMode, settings.cafeName, settings.soundAlertsEnabled, settings.orderAlertTone, t.statusReady, t.roomLabel]);
 
-  // Staff Role-Scoped Real-Time Listeners (Orders, Inventory, Shifts, Backups, Staff, Audit Logs)
+  // Staff Role-Scoped Real-Time Cloud Listeners (only when live Firebase staff auth is active & not in LAN-only mode)
   useEffect(() => {
-    if (!staffRole) {
-      return;
+    if (!staffRole || networkMode === 'lan') {
+      return undefined;
     }
 
     const unsubOrders = onSnapshot(
       query(collection(db, 'orders'), orderBy('createdAt', 'desc')),
       (snap) => {
-        const list = snap.docs.map((d) => ({ ...(d.data() as CafeOrder), id: d.id }));
+        const cloudList = snap.docs.map((d) => ({ ...(d.data() as CafeOrder), id: d.id }));
         const liveSettings = settingsRef.current;
         const liveT = tRef.current;
         if (!initialOrdersLoadedRef.current) {
-          list.forEach((o) => seenOrderIdsRef.current.add(o.id));
+          cloudList.forEach((o) => seenOrderIdsRef.current.add(o.id));
           initialOrdersLoadedRef.current = true;
         } else {
-          for (const o of list) {
+          for (const o of cloudList) {
             if (!seenOrderIdsRef.current.has(o.id)) {
               seenOrderIdsRef.current.add(o.id);
               if (o.status === 'pending') {
@@ -653,15 +842,20 @@ export default function App() {
             }
           }
         }
-        setOrders(list);
+        // Preserve any queued/LAN-only orders not yet confirmed in Cloud snapshot
+        const queuedOrderIds = new Set(
+          getOfflineQueue()
+            .filter((q) => q.type === 'order')
+            .map((q) => q.id)
+        );
+        const cloudIds = new Set(cloudList.map((o) => o.id));
+        setOrders((prev) => {
+          const localUnsynced = prev.filter((o) => !cloudIds.has(o.id) && queuedOrderIds.has(o.id));
+          return [...localUnsynced, ...cloudList];
+        });
       },
       (err) => {
         console.warn('Orders listener error:', err.message);
-        showToast(
-          langRef.current === 'ar'
-            ? 'تعذر تحديث قائمة الطلبات المباشرة — تحقق من الاتصال أو الصلاحيات.'
-            : 'Could not sync live orders — check connection or permissions.'
-        );
       }
     );
 
@@ -775,81 +969,544 @@ export default function App() {
       unsubExpenses();
       unsubCustody();
     };
-  }, [staffRole, staffPermissions]);
+  }, [staffRole, staffPermissions, networkMode]);
+
+  // Real-Time Internal Network (LAN Hub) Discovery, State Hydration & Live SSE Listener
+  useEffect(() => {
+    if (!activeLanBase || networkMode === 'cloud') {
+      setLanConnected(false);
+      setLanHubInfo(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    const pullLanState = async () => {
+      const info = await fetchLanInfo(activeLanBase);
+      if (cancelled) return;
+      if (!info) {
+        setLanConnected(false);
+        setLanHubInfo(null);
+        return;
+      }
+      setLanConnected(true);
+      setLanHubInfo(info);
+      const st = await fetchLanState(activeLanBase);
+      if (cancelled || !st) return;
+
+      const preferLanCatalog = networkMode === 'lan' || !isBrowserOnline;
+      if (st.settings && (preferLanCatalog || !settingsRef.current?.cafeName)) {
+        setSettings((prev) => ({ ...prev, ...(st.settings as CafeSettings) }));
+      }
+      if (Array.isArray(st.categories) && st.categories.length > 0 && preferLanCatalog) {
+        setCategories(st.categories);
+      }
+      if (Array.isArray(st.items) && st.items.length > 0 && preferLanCatalog) {
+        setItems(st.items);
+      }
+      if (Array.isArray(st.deals) && st.deals.length > 0 && preferLanCatalog) {
+        setDeals(st.deals);
+      }
+      if (Array.isArray(st.reviews) && st.reviews.length > 0) {
+        setReviews((prev) => mergeById(prev, st.reviews, false));
+      }
+      if (Array.isArray(st.inventory) && st.inventory.length > 0 && preferLanCatalog) {
+        setInventory(st.inventory);
+      }
+      if (Array.isArray(st.orders) && st.orders.length > 0) {
+        st.orders.forEach((o) => {
+          if (o?.id) seenOrderIdsRef.current.add(o.id);
+        });
+        setOrders((prev) => {
+          const merged = mergeById(prev, st.orders, true);
+          return merged;
+        });
+        if (activeOrderId) {
+          const match = st.orders.find((o) => o.id === activeOrderId);
+          if (match) setActiveOrder(match);
+        }
+      }
+      if (Array.isArray(st.expenses) && st.expenses.length > 0) {
+        setExpenses((prev) => mergeById(prev, st.expenses, true));
+      }
+      if (Array.isArray(st.custodyRecords) && st.custodyRecords.length > 0) {
+        setCustodyRecords((prev) => mergeById(prev, st.custodyRecords, true));
+      }
+      if (Array.isArray(st.shifts) && st.shifts.length > 0) {
+        setShifts((prev) => mergeById(prev, st.shifts, true));
+      }
+    };
+
+    pullLanState();
+    const pollTimer = setInterval(pullLanState, 18000);
+
+    const unsubSse = subscribeLanEvents(
+      activeLanBase,
+      (eventType, payload) => {
+        const liveSettings = settingsRef.current;
+        const liveT = tRef.current;
+
+        if (eventType === 'order_created' && payload && typeof payload === 'object') {
+          const o = payload as CafeOrder;
+          if (!o.id) return;
+          const isNewUnseen = !seenOrderIdsRef.current.has(o.id);
+          seenOrderIdsRef.current.add(o.id);
+          setOrders((prev) => [o, ...prev.filter((x) => x.id !== o.id)]);
+          if (activeOrderId === o.id) setActiveOrder(o);
+          if (isNewUnseen && o.status === 'pending' && isStaff) {
+            if (liveSettings.soundAlertsEnabled) {
+              playOrderAlertChime('new_order', liveSettings.orderAlertTone);
+            }
+            showBackgroundNotification(
+              `${liveSettings.cafeName} · ${o.orderNumber}`,
+              `${liveT.roomLabel} ${o.tableNumber} · ${o.customerAlias}`,
+              `lan-order-${o.id}`,
+              import.meta.env.BASE_URL || '/',
+              liveSettings.orderAlertTone
+            );
+            showToast(`LAN #${o.orderNumber} (${liveT.roomLabel} ${o.tableNumber})`);
+          }
+        } else if (eventType === 'order_updated' && payload && typeof payload === 'object') {
+          const o = payload as CafeOrder;
+          if (!o.id) return;
+          setOrders((prev) => {
+            const exists = prev.some((x) => x.id === o.id);
+            return exists ? prev.map((x) => (x.id === o.id ? { ...x, ...o } : x)) : [o, ...prev];
+          });
+          if (activeOrderId === o.id) {
+            setActiveOrder((prev) => {
+              if (prev && prev.status !== 'ready' && o.status === 'ready') {
+                if (liveSettings.soundAlertsEnabled) {
+                  playOrderAlertChime('ready', liveSettings.orderAlertTone);
+                }
+                showToast(`${o.orderNumber}: ${liveT.statusReady}`);
+              }
+              return { ...(prev || {}), ...o };
+            });
+          }
+        } else if (eventType === 'order_deleted' && payload && typeof payload === 'object') {
+          const { id } = payload as { id?: string };
+          if (id) setOrders((prev) => prev.filter((x) => x.id !== id));
+        } else if (eventType === 'expense_saved' && payload && typeof payload === 'object') {
+          const ex = payload as ExpenseItem;
+          if (ex.id) setExpenses((prev) => mergeById(prev, [ex], true));
+        } else if (eventType === 'expense_deleted' && payload && typeof payload === 'object') {
+          const { id } = payload as { id?: string };
+          if (id) setExpenses((prev) => prev.filter((x) => x.id !== id));
+        } else if (eventType === 'custody_saved' && payload && typeof payload === 'object') {
+          const cu = payload as CustodyRecord;
+          if (cu.id) setCustodyRecords((prev) => mergeById(prev, [cu], true));
+        } else if (eventType === 'custody_deleted' && payload && typeof payload === 'object') {
+          const { id } = payload as { id?: string };
+          if (id) setCustodyRecords((prev) => prev.filter((x) => x.id !== id));
+        } else if (eventType === 'settings_updated' && payload && typeof payload === 'object') {
+          setSettings((prev) => ({ ...prev, ...(payload as CafeSettings) }));
+        } else if (eventType === 'menu_updated' || eventType === 'inventory_updated' || eventType === 'deals_updated' || eventType === 'shifts_updated' || eventType === 'state_synced') {
+          pullLanState();
+        }
+      },
+      (connected) => {
+        if (!cancelled) setLanConnected(connected);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      clearInterval(pollTimer);
+      unsubSse();
+    };
+  }, [activeLanBase, networkMode, isBrowserOnline, isStaff, activeOrderId]);
 
   const syncOfflineQueue = async () => {
     const queue = getOfflineQueue();
-    if (queue.length === 0) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-
     let syncedCount = 0;
-    for (const action of queue) {
-      try {
-        if (action.type === 'order') {
-          const o = action.payload;
-          const isGuestOrder = !isStaff && o.status === 'pending';
-          const createdTs =
-            !isGuestOrder && typeof o.createdAt === 'string' && !Number.isNaN(Date.parse(o.createdAt))
-              ? Timestamp.fromDate(new Date(o.createdAt))
-              : serverTimestamp();
-          await setDoc(doc(db, 'orders', o.id), {
-            orderNumber: o.orderNumber.slice(0, 32),
-            tableNumber: o.tableNumber.slice(0, 24),
-            customerAlias: (o.customerAlias || `Room ${o.tableNumber}`).slice(0, 60),
-            items: o.items,
-            currency: o.currency,
-            subtotal: o.subtotal,
-            taxAmount: o.taxAmount,
-            serviceAmount: o.serviceAmount,
-            totalAmount: o.totalAmount,
-            paymentMethod: o.paymentMethod,
-            paymentStatus: o.paymentStatus,
-            paymentRef: o.paymentRef.slice(0, 64),
-            status: o.status,
-            language: o.language,
-            notes: o.notes.slice(0, 300),
-            createdAt: createdTs,
-            updatedAt: serverTimestamp(),
-          });
-          removeOfflineAction(action.id);
-          syncedCount += 1;
-        } else if (action.type === 'expense') {
-          if (!isStaff) continue;
-          const ex = action.payload;
-          await setDoc(doc(db, 'expenses', ex.id), {
-            title: ex.title.slice(0, 120),
-            category: ex.category,
-            amount: ex.amount,
-            currency: ex.currency,
-            notes: (ex.notes || '').slice(0, 300),
-            date: ex.date.slice(0, 30),
-            createdBy: (ex.createdBy || user?.email || 'staff').slice(0, 120),
-            createdAt: serverTimestamp(),
-          });
-          removeOfflineAction(action.id);
-          syncedCount += 1;
-        } else if (action.type === 'custody') {
-          if (!isStaff) continue;
-          const cu = action.payload;
-          await setDoc(doc(db, 'custody', cu.id), {
-            title: cu.title.slice(0, 120),
-            holderName: cu.holderName.slice(0, 80),
-            amount: cu.amount,
-            spentAmount: cu.spentAmount,
-            currency: cu.currency,
-            status: cu.status,
-            date: cu.date.slice(0, 30),
-            notes: (cu.notes || '').slice(0, 300),
-            createdBy: (cu.createdBy || user?.email || 'staff').slice(0, 120),
-            createdAt: serverTimestamp(),
-          });
-          removeOfflineAction(action.id);
-          syncedCount += 1;
+
+    // Step 1: Flush local persistent Offline Queue to Cloud Firestore (when online) and/or LAN Hub
+    if (queue.length > 0) {
+      for (const action of queue) {
+        try {
+          if (action.type === 'order') {
+            const o = action.payload;
+            if (activeLanBase && lanConnected) {
+              await postLanOrder({ ...o, cloudSynced: canUseCloud }, activeLanBase);
+            }
+            if (!canUseCloud) continue;
+            const isGuestOrder = !isCloudStaff && o.status === 'pending';
+            const createdTs =
+              !isGuestOrder && typeof o.createdAt === 'string' && !Number.isNaN(Date.parse(o.createdAt))
+                ? Timestamp.fromDate(new Date(o.createdAt))
+                : serverTimestamp();
+            await withNetworkTimeout(
+              setDoc(doc(db, 'orders', o.id), {
+                orderNumber: o.orderNumber.slice(0, 32),
+                tableNumber: o.tableNumber.slice(0, 24),
+                customerAlias: (o.customerAlias || `Room ${o.tableNumber}`).slice(0, 60),
+                items: o.items,
+                currency: o.currency,
+                subtotal: o.subtotal,
+                taxAmount: o.taxAmount,
+                serviceAmount: o.serviceAmount,
+                totalAmount: o.totalAmount,
+                paymentMethod: o.paymentMethod,
+                paymentStatus: o.paymentStatus,
+                paymentRef: o.paymentRef.slice(0, 64),
+                status: o.status,
+                language: o.language,
+                notes: (o.notes || '').slice(0, 300),
+                createdAt: createdTs,
+                updatedAt: serverTimestamp(),
+              }),
+              4500
+            );
+            if (activeLanBase) markLanRecordsSynced({ orderIds: [o.id] }, activeLanBase).catch(() => {});
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'order_update') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const u = action.payload;
+            await withNetworkTimeout(
+              updateDoc(doc(db, 'orders', u.id), {
+                items: u.items,
+                subtotal: u.subtotal,
+                taxAmount: u.taxAmount,
+                serviceAmount: u.serviceAmount,
+                totalAmount: u.totalAmount,
+                currency: u.currency,
+                paymentMethod: u.paymentMethod,
+                paymentStatus: u.paymentStatus,
+                status: u.status,
+                tableNumber: u.tableNumber.slice(0, 24),
+                customerAlias: (u.customerAlias || `Room ${u.tableNumber}`).slice(0, 60),
+                notes: (u.notes || '').slice(0, 300),
+                updatedAt: serverTimestamp(),
+              }),
+              4500
+            );
+            if (activeLanBase) markLanRecordsSynced({ orderIds: [u.id] }, activeLanBase).catch(() => {});
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'order_delete') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            await withNetworkTimeout(deleteDoc(doc(db, 'orders', action.payload.id)), 4500);
+            if (activeLanBase) markLanRecordsSynced({ deletedOrderIds: [action.payload.id] }, activeLanBase).catch(() => {});
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'expense') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const ex = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'expenses', ex.id), {
+                title: ex.title.slice(0, 120),
+                category: ex.category,
+                amount: Number(ex.amount),
+                currency: ex.currency,
+                notes: (ex.notes || '').slice(0, 300),
+                date: ex.date.slice(0, 30),
+                createdBy: (ex.createdBy || user?.email || 'staff').slice(0, 120),
+                createdAt: serverTimestamp(),
+              }),
+              4500
+            );
+            if (activeLanBase) markLanRecordsSynced({ expenseIds: [ex.id] }, activeLanBase).catch(() => {});
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'expense_delete') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            await withNetworkTimeout(deleteDoc(doc(db, 'expenses', action.payload.id)), 4500);
+            if (activeLanBase) markLanRecordsSynced({ deletedExpenseIds: [action.payload.id] }, activeLanBase).catch(() => {});
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'custody') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const cu = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'custody', cu.id), {
+                title: cu.title.slice(0, 120),
+                holderName: cu.holderName.slice(0, 80),
+                amount: Number(cu.amount) || 0,
+                spentAmount: Number(cu.spentAmount) || 0,
+                currency: cu.currency,
+                status: cu.status,
+                date: cu.date.slice(0, 30),
+                notes: (cu.notes || '').slice(0, 300),
+                createdBy: (cu.createdBy || user?.email || 'staff').slice(0, 120),
+                createdAt: serverTimestamp(),
+              }),
+              4500
+            );
+            if (activeLanBase) markLanRecordsSynced({ custodyIds: [cu.id] }, activeLanBase).catch(() => {});
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'custody_delete') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            await withNetworkTimeout(deleteDoc(doc(db, 'custody', action.payload.id)), 4500);
+            if (activeLanBase) markLanRecordsSynced({ deletedCustodyIds: [action.payload.id] }, activeLanBase).catch(() => {});
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'menu_item') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const it = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'menu_items', it.id), {
+                categoryId: it.categoryId,
+                priceUsd: Number(it.priceUsd) || 0,
+                priceEgp: Number(it.priceEgp) || 0,
+                priceEur: Number(it.priceEur) || 0,
+                imageUrl: (it.imageUrl || '/freshly-images/ic_classic.webp').slice(0, 350000),
+                available: Boolean(it.available),
+                featured: Boolean(it.featured),
+                prepMinutes: Math.min(180, Math.max(1, Number(it.prepMinutes) || 5)),
+                calories: Math.min(5000, Math.max(0, Number(it.calories) || 0)),
+                inventoryId: (it.inventoryId || '').slice(0, 64),
+                nameAr: (it.nameAr || it.nameEn || 'Drink').slice(0, 100),
+                nameEn: (it.nameEn || it.nameAr || 'Drink').slice(0, 100),
+                nameFr: (it.nameFr || it.nameEn || it.nameAr || 'Boisson').slice(0, 100),
+                nameDe: (it.nameDe || it.nameEn || it.nameAr || 'Getränk').slice(0, 100),
+                nameRu: (it.nameRu || it.nameEn || it.nameAr || 'Напиток').slice(0, 100),
+                descAr: (it.descAr || '').slice(0, 300),
+                descEn: (it.descEn || '').slice(0, 300),
+                descFr: (it.descFr || '').slice(0, 300),
+                descDe: (it.descDe || '').slice(0, 300),
+                descRu: (it.descRu || '').slice(0, 300),
+                updatedAt: serverTimestamp(),
+              }),
+              4500
+            );
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'menu_item_delete') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            await withNetworkTimeout(deleteDoc(doc(db, 'menu_items', action.payload.id)), 4500);
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'menu_category') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const c = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'menu_categories', c.id), {
+                slug: c.slug,
+                iconName: c.iconName,
+                sortOrder: c.sortOrder,
+                nameAr: c.nameAr,
+                nameEn: c.nameEn,
+                nameFr: c.nameFr,
+                nameDe: c.nameDe,
+                nameRu: c.nameRu,
+                imageUrl: c.imageUrl || '',
+              }),
+              4500
+            );
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'inventory') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const iv = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'inventory', iv.id), {
+                sku: (iv.sku || 'SKU').slice(0, 40),
+                nameAr: (iv.nameAr || iv.nameEn || 'Item').slice(0, 80),
+                nameEn: (iv.nameEn || iv.nameAr || 'Item').slice(0, 80),
+                unit: (iv.unit || 'unit').slice(0, 20),
+                quantity: Math.max(0, Number(iv.quantity) || 0),
+                minThreshold: Math.max(0, Number(iv.minThreshold) || 0),
+                costPerUnitUsd: Math.max(0, Number(iv.costPerUnitUsd) || 0),
+                supplier: (iv.supplier || '').slice(0, 80),
+                updatedAt: serverTimestamp(),
+              }),
+              4500
+            );
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'inventory_delete') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            await withNetworkTimeout(deleteDoc(doc(db, 'inventory', action.payload.id)), 4500);
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'settings') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const s = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'cafe_settings', 'storefront'), {
+                ...s,
+                updatedAt: serverTimestamp(),
+              }),
+              4500
+            );
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'deal') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const d = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'deals', d.id), { ...d, createdAt: serverTimestamp() }),
+              4500
+            );
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'shift') {
+            if (!canUseCloud || !isCloudStaff) continue;
+            const sh = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'shifts', sh.id), {
+                ...sh,
+                openedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              }),
+              4500
+            );
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          } else if (action.type === 'review') {
+            if (!canUseCloud) continue;
+            const r = action.payload;
+            await withNetworkTimeout(
+              setDoc(doc(db, 'reviews', r.id), {
+                itemId: r.itemId,
+                authorName: r.authorName,
+                rating: r.rating,
+                comment: r.comment,
+                language: r.language,
+                createdAt: serverTimestamp(),
+              }),
+              4500
+            );
+            removeOfflineAction(action.id, action.type);
+            syncedCount += 1;
+          }
+        } catch {
+          // Keep in queue if still offline or permission not ready
         }
-      } catch {
-        // Keep in queue if still offline or permission not ready
       }
     }
+
+    // Step 2: Cashier LAN <-> Cloud Dual Bridge (upload LAN-only orders/expenses/custody to Cloud + push Cloud catalog to LAN)
+    if (isCloudStaff && user && canUseCloud && activeLanBase && lanConnected) {
+      try {
+        const lanState = await fetchLanState(activeLanBase);
+        if (lanState) {
+          const syncedOrderIds: string[] = [];
+          const syncedExpenseIds: string[] = [];
+          const syncedCustodyIds: string[] = [];
+
+          for (const o of lanState.orders || []) {
+            if (o.cloudSynced === false) {
+              try {
+                const createdTs =
+                  typeof o.createdAt === 'string' && !Number.isNaN(Date.parse(o.createdAt))
+                    ? Timestamp.fromDate(new Date(o.createdAt))
+                    : serverTimestamp();
+                await withNetworkTimeout(
+                  setDoc(doc(db, 'orders', o.id), {
+                    orderNumber: (o.orderNumber || 'FR-LAN').slice(0, 32),
+                    tableNumber: (o.tableNumber || '1').slice(0, 24),
+                    customerAlias: (o.customerAlias || `Room ${o.tableNumber || '1'}`).slice(0, 60),
+                    items: o.items || [],
+                    currency: o.currency || 'EGP',
+                    subtotal: Number(o.subtotal) || 0,
+                    taxAmount: Number(o.taxAmount) || 0,
+                    serviceAmount: Number(o.serviceAmount) || 0,
+                    totalAmount: Number(o.totalAmount) || 0,
+                    paymentMethod: o.paymentMethod || 'cash',
+                    paymentStatus: o.paymentStatus || 'pending_cash',
+                    paymentRef: (o.paymentRef || 'LAN-SYNC').slice(0, 64),
+                    status: o.status || 'pending',
+                    language: o.language || 'ar',
+                    notes: (o.notes || '').slice(0, 300),
+                    createdAt: createdTs,
+                    updatedAt: serverTimestamp(),
+                  }),
+                  4500
+                );
+                syncedOrderIds.push(o.id);
+                syncedCount += 1;
+              } catch {
+                // Skip and retry next sync
+              }
+            }
+          }
+
+          for (const ex of lanState.expenses || []) {
+            if (ex.cloudSynced === false) {
+              try {
+                await withNetworkTimeout(
+                  setDoc(doc(db, 'expenses', ex.id), {
+                    title: ex.title.slice(0, 120),
+                    category: ex.category,
+                    amount: Number(ex.amount) || 0,
+                    currency: ex.currency,
+                    notes: (ex.notes || '').slice(0, 300),
+                    date: ex.date.slice(0, 30),
+                    createdBy: (ex.createdBy || user.email || 'staff').slice(0, 120),
+                    createdAt: serverTimestamp(),
+                  }),
+                  4500
+                );
+                syncedExpenseIds.push(ex.id);
+                syncedCount += 1;
+              } catch {
+                // Retry next cycle
+              }
+            }
+          }
+
+          for (const cu of lanState.custodyRecords || []) {
+            if (cu.cloudSynced === false) {
+              try {
+                await withNetworkTimeout(
+                  setDoc(doc(db, 'custody', cu.id), {
+                    title: cu.title.slice(0, 120),
+                    holderName: cu.holderName.slice(0, 80),
+                    amount: Number(cu.amount) || 0,
+                    spentAmount: Number(cu.spentAmount) || 0,
+                    currency: cu.currency,
+                    status: cu.status,
+                    date: cu.date.slice(0, 30),
+                    notes: (cu.notes || '').slice(0, 300),
+                    createdBy: (cu.createdBy || user.email || 'staff').slice(0, 120),
+                    createdAt: serverTimestamp(),
+                  }),
+                  4500
+                );
+                syncedCustodyIds.push(cu.id);
+                syncedCount += 1;
+              } catch {
+                // Retry next cycle
+              }
+            }
+          }
+
+          if (syncedOrderIds.length || syncedExpenseIds.length || syncedCustodyIds.length) {
+            await markLanRecordsSynced(
+              {
+                orderIds: syncedOrderIds,
+                expenseIds: syncedExpenseIds,
+                custodyIds: syncedCustodyIds,
+              },
+              activeLanBase
+            );
+          }
+        }
+
+        // Push latest Cloud storefront & catalog down to the local LAN Hub so it is always warm offline
+        await bootstrapLanState(
+          {
+            settings,
+            categories,
+            items,
+            deals,
+            inventory,
+            orders: orders.slice(0, 400),
+            expenses: expenses.slice(0, 400),
+            custodyRecords: custodyRecords.slice(0, 200),
+            shifts: shifts.slice(0, 80),
+          },
+          activeLanBase
+        );
+      } catch {
+        // Ignore bridge failure; will retry
+      }
+    }
+
     setPendingSyncCount(getOfflineQueue().length);
     if (syncedCount > 0) {
       showToast(`${t.offlineSyncQueue}: +${syncedCount}`);
@@ -862,13 +1519,34 @@ export default function App() {
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('online', handleOnline);
-      if (navigator.onLine && getOfflineQueue().length > 0) {
+      if (canUseCloud && (getOfflineQueue().length > 0 || (isCloudStaff && lanConnected))) {
         syncOfflineQueue();
       }
       return () => window.removeEventListener('online', handleOnline);
     }
     return undefined;
-  }, [isStaff, user?.email]);
+  }, [isCloudStaff, user?.email, canUseCloud, lanConnected, activeLanBase]);
+
+  // Periodically push live Cloud menu/settings/orders to LAN Hub so Cashier PC stays synchronized for LAN devices
+  useEffect(() => {
+    if (!isCloudStaff || !activeLanBase || !lanConnected || networkMode === 'lan') return undefined;
+    const timer = setTimeout(() => {
+      bootstrapLanState(
+        {
+          settings,
+          categories,
+          items,
+          deals,
+          inventory,
+          orders: orders.slice(0, 300),
+          expenses: expenses.slice(0, 300),
+          custodyRecords: custodyRecords.slice(0, 150),
+        },
+        activeLanBase
+      ).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [isCloudStaff, activeLanBase, lanConnected, networkMode, settings, categories, items, deals, inventory, orders.length, expenses.length, custodyRecords.length]);
 
   const handleEnableAlerts = async () => {
     playOrderAlertChime('new_order', settings.orderAlertTone);
@@ -893,12 +1571,33 @@ export default function App() {
   };
 
   const handleRefreshOrders = async () => {
-    if (!staffRole) return;
+    if (!isStaff) return;
+    if (networkMode === 'lan' || !canUseCloud) {
+      if (activeLanBase) {
+        const st = await fetchLanState(activeLanBase);
+        if (st?.orders) {
+          st.orders.forEach((o) => seenOrderIdsRef.current.add(o.id));
+          setOrders((prev) => mergeById(prev, st.orders, true));
+          showToast(
+            langRef.current === 'ar'
+              ? `تم تحديث الطلبات من الشبكة الداخلية (${st.orders.length})`
+              : `Orders refreshed from LAN (${st.orders.length})`
+          );
+          return;
+        }
+      }
+      showToast(
+        langRef.current === 'ar'
+          ? 'تم تحميل الطلبات المحفوظة محلياً'
+          : 'Loaded locally cached orders'
+      );
+      return;
+    }
     try {
       const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
       let snap;
       try {
-        snap = await getDocsFromServer(q);
+        snap = await withNetworkTimeout(getDocsFromServer(q), 3500);
       } catch {
         snap = await getDocs(q);
       }
@@ -914,8 +1613,8 @@ export default function App() {
       console.warn('Manual order refresh failed:', err instanceof Error ? err.message : String(err));
       showToast(
         langRef.current === 'ar'
-          ? 'تعذر جلب الطلبات من الخادم — تأكد من الاتصال بالإنترنت.'
-          : 'Failed to refresh orders — check internet connection.'
+          ? 'تعذر جلب الطلبات من الخادم — تأكد من الاتصال بالإنترنت أو الشبكة الداخلية.'
+          : 'Failed to refresh orders — check internet or LAN connection.'
       );
     }
   };
@@ -987,9 +1686,14 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    let queuedLocally = isOffline;
-    if (isOffline) {
+    // In Hybrid / LAN mode, push to LAN Hub immediately (<20ms) so Cashier/Kitchen gets the order even without internet!
+    let sentOverLan = false;
+    if (activeLanBase && networkMode !== 'cloud') {
+      sentOverLan = await postLanOrder({ ...localOrder, cloudSynced: false }, activeLanBase);
+    }
+
+    let queuedLocally = !canUseCloud;
+    if (!canUseCloud) {
       const nextQ = enqueueOfflineAction({
         id: orderId,
         type: 'order',
@@ -999,16 +1703,12 @@ export default function App() {
       setPendingSyncCount(nextQ.length);
     } else {
       try {
-        await setDoc(doc(db, 'orders', orderId), firestorePayload);
+        await withNetworkTimeout(setDoc(doc(db, 'orders', orderId), firestorePayload), 3500);
+        if (sentOverLan && activeLanBase) {
+          markLanRecordsSynced({ orderIds: [orderId] }, activeLanBase).catch(() => {});
+        }
       } catch (err) {
-        const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-        if (
-          msg.includes('offline') ||
-          msg.includes('unavailable') ||
-          msg.includes('network') ||
-          msg.includes('deadline') ||
-          msg.includes('failed to fetch')
-        ) {
+        if (isNetworkFailure(err) || sentOverLan) {
           queuedLocally = true;
           const nextQ = enqueueOfflineAction({
             id: orderId,
@@ -1021,8 +1721,8 @@ export default function App() {
           console.error('Order submit failed:', err);
           const friendly =
             langRef.current === 'ar'
-              ? 'تعذر إرسال الطلب إلى الكاشير. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.'
-              : 'Could not submit order to cashier. Check your internet connection and retry.';
+              ? 'تعذر إرسال الطلب إلى الكاشير. تأكد من الاتصال بالإنترنت أو الشبكة الداخلية وحاول مرة أخرى.'
+              : 'Could not submit order to cashier. Check internet or LAN connection and retry.';
           showToast(friendly);
           throw new Error(friendly);
         }
@@ -1032,11 +1732,16 @@ export default function App() {
     safeSetStorage('bluewave_last_order_id', orderId);
     setActiveOrderId(orderId);
     setActiveOrder(localOrder);
-    if (isDemoMode || queuedLocally) {
-      setOrders((prev) => [localOrder, ...prev]);
+    if (isPureDemo || queuedLocally || sentOverLan) {
+      setOrders((prev) => [localOrder, ...prev.filter((o) => o.id !== localOrder.id)]);
     }
     if (settings.soundAlertsEnabled) playOrderAlertChime('new_order', settings.orderAlertTone);
-    showToast(`${orderNumber} · ${queuedLocally ? t.offlineSyncQueue : t.statusPending}`);
+    const statusText = sentOverLan && queuedLocally
+      ? t.networkStatusLan
+      : queuedLocally
+      ? t.offlineSyncQueue
+      : t.statusPending;
+    showToast(`${orderNumber} · ${statusText}`);
     return localOrder;
   };
 
@@ -1055,12 +1760,25 @@ export default function App() {
       safeSetStorage('bluewave_last_order_id', localFirst.id);
       return;
     }
+    if (activeLanBase && networkMode !== 'cloud') {
+      const lanMatch = await lookupLanOrder(clean, activeLanBase);
+      if (lanMatch) {
+        setActiveOrder(lanMatch);
+        setActiveOrderId(lanMatch.id);
+        safeSetStorage('bluewave_last_order_id', lanMatch.id);
+        return;
+      }
+    }
     if (!/^[a-zA-Z0-9_-]{3,128}$/.test(clean)) {
       showToast(lang === 'ar' ? 'رقم الطلب غير صحيح أو غير موجود' : 'Order ID not found');
       return;
     }
+    if (!canUseCloud) {
+      showToast(lang === 'ar' ? 'لم يتم العثور على الطلب محلياً أو في الشبكة الداخلية' : 'Order not found on local/LAN hub');
+      return;
+    }
     try {
-      const snap = await getDoc(doc(db, 'orders', clean));
+      const snap = await withNetworkTimeout(getDoc(doc(db, 'orders', clean)), 3500);
       if (snap.exists()) {
         setActiveOrderId(snap.id);
         setActiveOrder({ ...(snap.data() as CafeOrder), id: snap.id });
@@ -1085,18 +1803,44 @@ export default function App() {
     comment: string;
   }) => {
     const revId = `rev_${Date.now()}`;
-    const docData = {
+    const localRev: ItemReview = {
+      id: revId,
       itemId: payload.itemId,
       authorName: payload.authorName.slice(0, 60),
       rating: payload.rating,
       comment: payload.comment.slice(0, 480),
       language: lang,
+      createdAt: new Date().toISOString(),
+    };
+    const docData = {
+      itemId: localRev.itemId,
+      authorName: localRev.authorName,
+      rating: localRev.rating,
+      comment: localRev.comment,
+      language: lang,
       createdAt: serverTimestamp(),
     };
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanReview({ ...localRev, cloudSynced: canUseCloud }, activeLanBase).catch(() => {});
+    }
+    if (!canUseCloud) {
+      const nextQ = enqueueOfflineAction({ id: revId, type: 'review', createdAtMs: Date.now(), payload: localRev });
+      setPendingSyncCount(nextQ.length);
+      setReviews((prev) => [localRev, ...prev]);
+      showToast(t.submitReview);
+      return;
+    }
     try {
-      await setDoc(doc(db, 'reviews', revId), docData);
+      await withNetworkTimeout(setDoc(doc(db, 'reviews', revId), docData), 3500);
       showToast(t.submitReview);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        const nextQ = enqueueOfflineAction({ id: revId, type: 'review', createdAtMs: Date.now(), payload: localRev });
+        setPendingSyncCount(nextQ.length);
+        setReviews((prev) => [localRev, ...prev]);
+        showToast(t.submitReview);
+        return;
+      }
       handleFirestoreError(err, OperationType.CREATE, `reviews/${revId}`);
     }
   };
@@ -1108,9 +1852,9 @@ export default function App() {
     summary: string
   ) => {
     const logId = `aud_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    const actorEmail = (user?.email || 'local-preview').slice(0, 120);
+    const actorEmail = (user?.email || rememberedStaff?.email || 'local-preview').slice(0, 120);
     const actorRole = effectiveRole;
-    if (isDemoMode && !isStaff) {
+    if (!isCloudStaff || !canUseCloud) {
       setAuditLogs((prev) => [
         {
           id: logId,
@@ -1126,19 +1870,21 @@ export default function App() {
       ]);
       return;
     }
-    if (!isStaff) return;
     try {
-      await setDoc(doc(db, 'audit_logs', logId), {
-        actorEmail,
-        actorRole,
-        action: action.slice(0, 48),
-        targetType: targetType.slice(0, 40),
-        targetId: targetId.slice(0, 128),
-        summary: summary.slice(0, 300),
-        createdAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `audit_logs/${logId}`);
+      await withNetworkTimeout(
+        setDoc(doc(db, 'audit_logs', logId), {
+          actorEmail,
+          actorRole,
+          action: action.slice(0, 48),
+          targetType: targetType.slice(0, 40),
+          targetId: targetId.slice(0, 128),
+          summary: summary.slice(0, 300),
+          createdAt: serverTimestamp(),
+        }),
+        3000
+      );
+    } catch {
+      // Do not fail business operation if audit write times out offline
     }
   };
 
@@ -1299,13 +2045,80 @@ export default function App() {
     paymentStatus?: CafeOrder['paymentStatus']
   ) => {
     const nextPaymentStatus = paymentStatus || order.paymentStatus;
-    if (isDemoMode && !isStaff) {
-      setOrders((prev) =>
-        prev.map((o) => (o.id === order.id ? { ...o, status, paymentStatus: nextPaymentStatus } : o))
-      );
+    const updatedOrder: CafeOrder = {
+      ...order,
+      status,
+      paymentStatus: nextPaymentStatus,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const applyLocalStatusAndDeduction = (alsoQueueInv: boolean) => {
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? updatedOrder : o)));
       if (activeOrder?.id === order.id) {
-        setActiveOrder({ ...order, status, paymentStatus: nextPaymentStatus });
+        setActiveOrder(updatedOrder);
       }
+      if (order.status === 'pending' && status === 'preparing') {
+        const deductionByInvId: Record<string, number> = {};
+        for (const line of order.items) {
+          const menuItem = items.find((m) => m.id === line.itemId);
+          if (menuItem?.inventoryId) {
+            deductionByInvId[menuItem.inventoryId] =
+              (deductionByInvId[menuItem.inventoryId] || 0) + (Number(line.qty) || 0);
+          }
+        }
+        setInventory((prev) =>
+          prev.map((iv) => {
+            const deduct = deductionByInvId[iv.id];
+            if (!deduct || deduct <= 0) return iv;
+            const updatedInv: InventoryItem = {
+              ...iv,
+              quantity: Math.max(0, Number(iv.quantity) - deduct),
+              updatedAt: new Date().toISOString(),
+            };
+            if (!isPureDemo && activeLanBase && networkMode !== 'cloud') {
+              postLanInventory({ ...updatedInv, cloudSynced: false }, activeLanBase).catch(() => {});
+            }
+            if (alsoQueueInv) {
+              enqueueOfflineAction({
+                id: updatedInv.id,
+                type: 'inventory',
+                createdAtMs: Date.now(),
+                payload: updatedInv,
+              });
+            }
+            return updatedInv;
+          })
+        );
+      }
+    };
+
+    if (isPureDemo) {
+      applyLocalStatusAndDeduction(false);
+      await recordAuditLog(
+        'ORDER_STATUS',
+        'order',
+        order.id,
+        `#${order.orderNumber} -> ${status} (${nextPaymentStatus})`
+      );
+      return;
+    }
+
+    if (activeLanBase && networkMode !== 'cloud') {
+      patchLanOrder(
+        { id: order.id, status, paymentStatus: nextPaymentStatus, cloudSynced: false },
+        activeLanBase
+      ).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      applyLocalStatusAndDeduction(true);
+      const nextQ = enqueueOfflineAction({
+        id: order.id,
+        type: 'order_update',
+        createdAtMs: Date.now(),
+        payload: updatedOrder,
+      });
+      setPendingSyncCount(nextQ.length);
       await recordAuditLog(
         'ORDER_STATUS',
         'order',
@@ -1327,7 +2140,10 @@ export default function App() {
       if (paymentStatus && paymentStatus !== order.paymentStatus) {
         updatePayload.paymentStatus = paymentStatus;
       }
-      await updateDoc(doc(db, 'orders', order.id), updatePayload);
+      await withNetworkTimeout(updateDoc(doc(db, 'orders', order.id), updatePayload), 3500);
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ orderIds: [order.id] }, activeLanBase).catch(() => {});
+      }
       await recordAuditLog(
         'ORDER_STATUS',
         'order',
@@ -1349,20 +2165,38 @@ export default function App() {
           const invItem = inventory.find((iv) => iv.id === invId);
           if (invItem && totalDeduct > 0) {
             const nextQty = Math.max(0, Number(invItem.quantity) - totalDeduct);
-            await updateDoc(doc(db, 'inventory', invItem.id), {
-              quantity: nextQty,
-              updatedAt: serverTimestamp(),
-            });
+            await withNetworkTimeout(
+              updateDoc(doc(db, 'inventory', invItem.id), {
+                quantity: nextQty,
+                updatedAt: serverTimestamp(),
+              }),
+              3500
+            ).catch(() => {});
+            if (activeLanBase && networkMode !== 'cloud') {
+              postLanInventory({ ...invItem, quantity: nextQty, cloudSynced: true }, activeLanBase).catch(() => {});
+            }
           }
         }
       }
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        applyLocalStatusAndDeduction(true);
+        const nextQ = enqueueOfflineAction({
+          id: order.id,
+          type: 'order_update',
+          createdAtMs: Date.now(),
+          payload: updatedOrder,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
       handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
     }
   };
 
   const handleUpdateOrderInvoice = async (updated: CafeOrder) => {
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
       if (activeOrder?.id === updated.id) setActiveOrder(updated);
       if (receiptOrder?.id === updated.id) setReceiptOrder(updated);
@@ -1376,27 +2210,52 @@ export default function App() {
       return;
     }
 
+    if (activeLanBase && networkMode !== 'cloud') {
+      patchLanOrder({ ...updated, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      if (activeOrder?.id === updated.id) setActiveOrder(updated);
+      if (receiptOrder?.id === updated.id) setReceiptOrder(updated);
+      const nextQ = enqueueOfflineAction({
+        id: updated.id,
+        type: 'order_update',
+        createdAtMs: Date.now(),
+        payload: updated,
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.offlineSyncQueue);
+      return;
+    }
+
     try {
       const createdAtValue =
         typeof updated.createdAt === 'string' && !Number.isNaN(Date.parse(updated.createdAt))
           ? Timestamp.fromDate(new Date(updated.createdAt))
           : updated.createdAt || serverTimestamp();
-      await updateDoc(doc(db, 'orders', updated.id), {
-        items: updated.items,
-        subtotal: updated.subtotal,
-        taxAmount: updated.taxAmount,
-        serviceAmount: updated.serviceAmount,
-        totalAmount: updated.totalAmount,
-        currency: updated.currency,
-        paymentMethod: updated.paymentMethod,
-        paymentStatus: updated.paymentStatus,
-        status: updated.status,
-        tableNumber: updated.tableNumber.slice(0, 24),
-        customerAlias: (updated.customerAlias || `Room ${updated.tableNumber}`).slice(0, 60),
-        notes: updated.notes.slice(0, 300),
-        createdAt: createdAtValue,
-        updatedAt: serverTimestamp(),
-      });
+      await withNetworkTimeout(
+        updateDoc(doc(db, 'orders', updated.id), {
+          items: updated.items,
+          subtotal: updated.subtotal,
+          taxAmount: updated.taxAmount,
+          serviceAmount: updated.serviceAmount,
+          totalAmount: updated.totalAmount,
+          currency: updated.currency,
+          paymentMethod: updated.paymentMethod,
+          paymentStatus: updated.paymentStatus,
+          status: updated.status,
+          tableNumber: updated.tableNumber.slice(0, 24),
+          customerAlias: (updated.customerAlias || `Room ${updated.tableNumber}`).slice(0, 60),
+          notes: updated.notes.slice(0, 300),
+          createdAt: createdAtValue,
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ orderIds: [updated.id] }, activeLanBase).catch(() => {});
+      }
       await recordAuditLog(
         'INVOICE_EDIT',
         'order',
@@ -1407,6 +2266,20 @@ export default function App() {
       if (receiptOrder?.id === updated.id) setReceiptOrder(updated);
       showToast(t.saveChanges);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+        if (activeOrder?.id === updated.id) setActiveOrder(updated);
+        if (receiptOrder?.id === updated.id) setReceiptOrder(updated);
+        const nextQ = enqueueOfflineAction({
+          id: updated.id,
+          type: 'order_update',
+          createdAtMs: Date.now(),
+          payload: updated,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
       handleFirestoreError(err, OperationType.UPDATE, `orders/${updated.id}`);
     }
   };
@@ -1453,51 +2326,59 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setOrders((prev) => [localOrder, ...prev]);
       await recordAuditLog('POS_ORDER', 'order', orderId, `${orderNumber} · ${totalAmount} ${payload.currency}`);
       showToast(`${orderNumber} · ${t.completeOrder}`);
       return localOrder;
     }
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    if (isOffline) {
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanOrder({ ...localOrder, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
       const nextQ = enqueueOfflineAction({ id: orderId, type: 'order', createdAtMs: Date.now(), payload: localOrder });
       setPendingSyncCount(nextQ.length);
-      setOrders((prev) => [localOrder, ...prev]);
-      showToast(`${orderNumber} · ${t.offlineSyncQueue}`);
+      setOrders((prev) => [localOrder, ...prev.filter((o) => o.id !== orderId)]);
+      showToast(`${orderNumber} · ${networkMode === 'lan' ? t.networkStatusLan : t.offlineSyncQueue}`);
       return localOrder;
     }
 
     try {
-      await setDoc(doc(db, 'orders', orderId), {
-        orderNumber: localOrder.orderNumber,
-        tableNumber: localOrder.tableNumber,
-        customerAlias: localOrder.customerAlias,
-        items: localOrder.items,
-        currency: localOrder.currency,
-        subtotal: localOrder.subtotal,
-        taxAmount: localOrder.taxAmount,
-        serviceAmount: localOrder.serviceAmount,
-        totalAmount: localOrder.totalAmount,
-        paymentMethod: localOrder.paymentMethod,
-        paymentStatus: localOrder.paymentStatus,
-        paymentRef: localOrder.paymentRef,
-        status: localOrder.status,
-        language: localOrder.language,
-        notes: localOrder.notes,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await withNetworkTimeout(
+        setDoc(doc(db, 'orders', orderId), {
+          orderNumber: localOrder.orderNumber,
+          tableNumber: localOrder.tableNumber,
+          customerAlias: localOrder.customerAlias,
+          items: localOrder.items,
+          currency: localOrder.currency,
+          subtotal: localOrder.subtotal,
+          taxAmount: localOrder.taxAmount,
+          serviceAmount: localOrder.serviceAmount,
+          totalAmount: localOrder.totalAmount,
+          paymentMethod: localOrder.paymentMethod,
+          paymentStatus: localOrder.paymentStatus,
+          paymentRef: localOrder.paymentRef,
+          status: localOrder.status,
+          language: localOrder.language,
+          notes: localOrder.notes,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ orderIds: [orderId] }, activeLanBase).catch(() => {});
+      }
       await recordAuditLog('POS_ORDER', 'order', orderId, `${orderNumber} · ${totalAmount} ${payload.currency}`);
       showToast(`${orderNumber} · ${t.completeOrder}`);
       return localOrder;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+      if (isNetworkFailure(err)) {
         const nextQ = enqueueOfflineAction({ id: orderId, type: 'order', createdAtMs: Date.now(), payload: localOrder });
         setPendingSyncCount(nextQ.length);
-        setOrders((prev) => [localOrder, ...prev]);
+        setOrders((prev) => [localOrder, ...prev.filter((o) => o.id !== orderId)]);
         showToast(`${orderNumber} · ${t.offlineSyncQueue}`);
         return localOrder;
       }
@@ -1522,50 +2403,58 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setOrders((prev) => [localOrder, ...prev]);
       await recordAuditLog('PAST_ORDER_ADD', 'order', orderId, `#${order.orderNumber} · ${order.totalAmount} ${order.currency}`);
       showToast(t.saveChanges);
       return;
     }
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    if (isOffline) {
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanOrder({ ...localOrder, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
       const nextQ = enqueueOfflineAction({ id: orderId, type: 'order', createdAtMs: Date.now(), payload: localOrder });
       setPendingSyncCount(nextQ.length);
-      setOrders((prev) => [localOrder, ...prev]);
+      setOrders((prev) => [localOrder, ...prev.filter((o) => o.id !== orderId)]);
       showToast(t.offlineSyncQueue);
       return;
     }
 
     try {
-      await setDoc(doc(db, 'orders', orderId), {
-        orderNumber: order.orderNumber.slice(0, 32),
-        tableNumber: order.tableNumber.slice(0, 24),
-        customerAlias: (order.customerAlias || `Room ${order.tableNumber}`).slice(0, 60),
-        items: order.items,
-        currency: order.currency,
-        subtotal: order.subtotal,
-        taxAmount: order.taxAmount,
-        serviceAmount: order.serviceAmount,
-        totalAmount: order.totalAmount,
-        paymentMethod: order.paymentMethod,
-        paymentStatus: order.paymentStatus,
-        paymentRef: (order.paymentRef || `PAST-${order.orderNumber}`).slice(0, 64),
-        status: order.status,
-        language: order.language || lang,
-        notes: (order.notes || '').slice(0, 300),
-        createdAt: Timestamp.fromDate(new Date(createdIso)),
-        updatedAt: serverTimestamp(),
-      });
+      await withNetworkTimeout(
+        setDoc(doc(db, 'orders', orderId), {
+          orderNumber: order.orderNumber.slice(0, 32),
+          tableNumber: order.tableNumber.slice(0, 24),
+          customerAlias: (order.customerAlias || `Room ${order.tableNumber}`).slice(0, 60),
+          items: order.items,
+          currency: order.currency,
+          subtotal: order.subtotal,
+          taxAmount: order.taxAmount,
+          serviceAmount: order.serviceAmount,
+          totalAmount: order.totalAmount,
+          paymentMethod: order.paymentMethod,
+          paymentStatus: order.paymentStatus,
+          paymentRef: (order.paymentRef || `PAST-${order.orderNumber}`).slice(0, 64),
+          status: order.status,
+          language: order.language || lang,
+          notes: (order.notes || '').slice(0, 300),
+          createdAt: Timestamp.fromDate(new Date(createdIso)),
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ orderIds: [orderId] }, activeLanBase).catch(() => {});
+      }
       await recordAuditLog('PAST_ORDER_ADD', 'order', orderId, `#${order.orderNumber} · ${order.totalAmount} ${order.currency}`);
       showToast(t.saveChanges);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+      if (isNetworkFailure(err)) {
         const nextQ = enqueueOfflineAction({ id: orderId, type: 'order', createdAtMs: Date.now(), payload: localOrder });
         setPendingSyncCount(nextQ.length);
-        setOrders((prev) => [localOrder, ...prev]);
+        setOrders((prev) => [localOrder, ...prev.filter((o) => o.id !== orderId)]);
         showToast(t.offlineSyncQueue);
         return;
       }
@@ -1583,7 +2472,7 @@ export default function App() {
       ordersToCreate.length + expensesToCreate.length + custodyToCreate.length;
     if (totalCount === 0) return;
 
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       if (ordersToCreate.length > 0) {
         setOrders((prev) => {
           const existingIds = new Set(prev.map((x) => x.id));
@@ -1616,8 +2505,18 @@ export default function App() {
       return;
     }
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    if (isOffline) {
+    if (activeLanBase && networkMode !== 'cloud') {
+      bootstrapLanState(
+        {
+          orders: ordersToCreate.map((o) => ({ ...o, cloudSynced: false })),
+          expenses: expensesToCreate.map((e) => ({ ...e, cloudSynced: false })),
+          custodyRecords: custodyToCreate.map((c) => ({ ...c, cloudSynced: false })),
+        },
+        activeLanBase
+      ).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
       for (const o of ordersToCreate) {
         enqueueOfflineAction({ id: o.id, type: 'order', createdAtMs: Date.now(), payload: o });
       }
@@ -1628,9 +2527,9 @@ export default function App() {
         enqueueOfflineAction({ id: cu.id, type: 'custody', createdAtMs: Date.now(), payload: cu });
       }
       setPendingSyncCount(getOfflineQueue().length);
-      if (ordersToCreate.length > 0) setOrders((prev) => [...ordersToCreate, ...prev]);
-      if (expensesToCreate.length > 0) setExpenses((prev) => [...expensesToCreate, ...prev]);
-      if (custodyToCreate.length > 0) setCustodyRecords((prev) => [...custodyToCreate, ...prev]);
+      if (ordersToCreate.length > 0) setOrders((prev) => mergeById(prev, ordersToCreate, true));
+      if (expensesToCreate.length > 0) setExpenses((prev) => mergeById(prev, expensesToCreate, true));
+      if (custodyToCreate.length > 0) setCustodyRecords((prev) => mergeById(prev, custodyToCreate, true));
       showToast(`${t.offlineSyncQueue}: +${totalCount}`);
       return;
     }
@@ -1710,6 +2609,17 @@ export default function App() {
         await batch.commit();
       }
 
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced(
+          {
+            orderIds: ordersToCreate.map((o) => o.id),
+            expenseIds: expensesToCreate.map((e) => e.id),
+            custodyIds: custodyToCreate.map((c) => c.id),
+          },
+          activeLanBase
+        ).catch(() => {});
+      }
+
       await recordAuditLog(
         'LEDGER_RECONCILE_IMPORT',
         'ledger',
@@ -1722,22 +2632,66 @@ export default function App() {
           : `Synced ${totalCount} missing ledger records`
       );
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        for (const o of ordersToCreate) {
+          enqueueOfflineAction({ id: o.id, type: 'order', createdAtMs: Date.now(), payload: o });
+        }
+        for (const ex of expensesToCreate) {
+          enqueueOfflineAction({ id: ex.id, type: 'expense', createdAtMs: Date.now(), payload: ex });
+        }
+        for (const cu of custodyToCreate) {
+          enqueueOfflineAction({ id: cu.id, type: 'custody', createdAtMs: Date.now(), payload: cu });
+        }
+        setPendingSyncCount(getOfflineQueue().length);
+        if (ordersToCreate.length > 0) setOrders((prev) => mergeById(prev, ordersToCreate, true));
+        if (expensesToCreate.length > 0) setExpenses((prev) => mergeById(prev, expensesToCreate, true));
+        if (custodyToCreate.length > 0) setCustodyRecords((prev) => mergeById(prev, custodyToCreate, true));
+        showToast(`${t.offlineSyncQueue}: +${totalCount}`);
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, 'ledger_batch_import');
     }
   };
 
   const handleDeleteOrder = async (order: CafeOrder) => {
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setOrders((prev) => prev.filter((o) => o.id !== order.id));
       await recordAuditLog('ORDER_DELETE', 'order', order.id, `Deleted #${order.orderNumber}`);
       showToast(t.deleteItem);
       return;
     }
+    if (activeLanBase && networkMode !== 'cloud') {
+      deleteLanOrder(order.id, activeLanBase).catch(() => {});
+    }
+    if (!isCloudStaff || !canUseCloud) {
+      setOrders((prev) => prev.filter((o) => o.id !== order.id));
+      const nextQ = enqueueOfflineAction({
+        id: order.id,
+        type: 'order_delete',
+        createdAtMs: Date.now(),
+        payload: { id: order.id },
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.deleteItem);
+      return;
+    }
     try {
-      await deleteDoc(doc(db, 'orders', order.id));
+      await withNetworkTimeout(deleteDoc(doc(db, 'orders', order.id)), 3500);
       await recordAuditLog('ORDER_DELETE', 'order', order.id, `Deleted #${order.orderNumber}`);
       showToast(t.deleteItem);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setOrders((prev) => prev.filter((o) => o.id !== order.id));
+        const nextQ = enqueueOfflineAction({
+          id: order.id,
+          type: 'order_delete',
+          createdAtMs: Date.now(),
+          payload: { id: order.id },
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.deleteItem);
+        return;
+      }
       handleFirestoreError(err, OperationType.DELETE, `orders/${order.id}`);
     }
   };
@@ -1750,10 +2704,10 @@ export default function App() {
       title: expense.title.trim().slice(0, 120),
       notes: (expense.notes || '').trim().slice(0, 300),
       date: expense.date.slice(0, 30),
-      createdBy: (expense.createdBy || user?.email || 'staff').slice(0, 120),
+      createdBy: (expense.createdBy || user?.email || rememberedStaff?.email || 'staff').slice(0, 120),
     };
 
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setExpenses((prev) => {
         const exists = prev.some((x) => x.id === expId);
         return exists ? prev.map((x) => (x.id === expId ? cleanExpense : x)) : [cleanExpense, ...prev];
@@ -1763,46 +2717,63 @@ export default function App() {
       return;
     }
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    if (isNew && isOffline) {
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanExpense({ ...cleanExpense, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
       const nextQ = enqueueOfflineAction({ id: expId, type: 'expense', createdAtMs: Date.now(), payload: cleanExpense });
       setPendingSyncCount(nextQ.length);
-      setExpenses((prev) => [cleanExpense, ...prev]);
+      setExpenses((prev) => {
+        const exists = prev.some((x) => x.id === expId);
+        return exists ? prev.map((x) => (x.id === expId ? cleanExpense : x)) : [cleanExpense, ...prev];
+      });
       showToast(t.offlineSyncQueue);
       return;
     }
 
     try {
       if (isNew) {
-        await setDoc(doc(db, 'expenses', expId), {
-          title: cleanExpense.title,
-          category: cleanExpense.category,
-          amount: Number(cleanExpense.amount),
-          currency: cleanExpense.currency,
-          notes: cleanExpense.notes,
-          date: cleanExpense.date,
-          createdBy: cleanExpense.createdBy,
-          createdAt: serverTimestamp(),
-        });
+        await withNetworkTimeout(
+          setDoc(doc(db, 'expenses', expId), {
+            title: cleanExpense.title,
+            category: cleanExpense.category,
+            amount: Number(cleanExpense.amount),
+            currency: cleanExpense.currency,
+            notes: cleanExpense.notes,
+            date: cleanExpense.date,
+            createdBy: cleanExpense.createdBy,
+            createdAt: serverTimestamp(),
+          }),
+          3500
+        );
       } else {
-        await updateDoc(doc(db, 'expenses', expId), {
-          title: cleanExpense.title,
-          category: cleanExpense.category,
-          amount: Number(cleanExpense.amount),
-          currency: cleanExpense.currency,
-          notes: cleanExpense.notes,
-          date: cleanExpense.date,
-          createdBy: cleanExpense.createdBy,
-        });
+        await withNetworkTimeout(
+          updateDoc(doc(db, 'expenses', expId), {
+            title: cleanExpense.title,
+            category: cleanExpense.category,
+            amount: Number(cleanExpense.amount),
+            currency: cleanExpense.currency,
+            notes: cleanExpense.notes,
+            date: cleanExpense.date,
+            createdBy: cleanExpense.createdBy,
+          }),
+          3500
+        );
+      }
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ expenseIds: [expId] }, activeLanBase).catch(() => {});
       }
       await recordAuditLog('EXPENSE_SAVE', 'expense', expId, `${cleanExpense.title} (${cleanExpense.amount} ${cleanExpense.currency})`);
       showToast(t.saveChanges);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (isNew && (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network'))) {
+      if (isNetworkFailure(err)) {
         const nextQ = enqueueOfflineAction({ id: expId, type: 'expense', createdAtMs: Date.now(), payload: cleanExpense });
         setPendingSyncCount(nextQ.length);
-        setExpenses((prev) => [cleanExpense, ...prev]);
+        setExpenses((prev) => {
+          const exists = prev.some((x) => x.id === expId);
+          return exists ? prev.map((x) => (x.id === expId ? cleanExpense : x)) : [cleanExpense, ...prev];
+        });
         showToast(t.offlineSyncQueue);
         return;
       }
@@ -1811,17 +2782,44 @@ export default function App() {
   };
 
   const handleDeleteExpense = async (expense: ExpenseItem) => {
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setExpenses((prev) => prev.filter((x) => x.id !== expense.id));
       await recordAuditLog('EXPENSE_DELETE', 'expense', expense.id, `Deleted expense ${expense.title}`);
       showToast(t.deleteItem);
       return;
     }
+    if (activeLanBase && networkMode !== 'cloud') {
+      deleteLanExpense(expense.id, activeLanBase).catch(() => {});
+    }
+    if (!isCloudStaff || !canUseCloud) {
+      setExpenses((prev) => prev.filter((x) => x.id !== expense.id));
+      const nextQ = enqueueOfflineAction({
+        id: expense.id,
+        type: 'expense_delete',
+        createdAtMs: Date.now(),
+        payload: { id: expense.id },
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.deleteItem);
+      return;
+    }
     try {
-      await deleteDoc(doc(db, 'expenses', expense.id));
+      await withNetworkTimeout(deleteDoc(doc(db, 'expenses', expense.id)), 3500);
       await recordAuditLog('EXPENSE_DELETE', 'expense', expense.id, `Deleted expense ${expense.title}`);
       showToast(t.deleteItem);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setExpenses((prev) => prev.filter((x) => x.id !== expense.id));
+        const nextQ = enqueueOfflineAction({
+          id: expense.id,
+          type: 'expense_delete',
+          createdAtMs: Date.now(),
+          payload: { id: expense.id },
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.deleteItem);
+        return;
+      }
       handleFirestoreError(err, OperationType.DELETE, `expenses/${expense.id}`);
     }
   };
@@ -1837,10 +2835,10 @@ export default function App() {
       spentAmount: Math.max(0, Number(custody.spentAmount) || 0),
       notes: (custody.notes || '').trim().slice(0, 300),
       date: custody.date.slice(0, 30),
-      createdBy: (custody.createdBy || user?.email || 'staff').slice(0, 120),
+      createdBy: (custody.createdBy || user?.email || rememberedStaff?.email || 'staff').slice(0, 120),
     };
 
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setCustodyRecords((prev) => {
         const exists = prev.some((x) => x.id === custId);
         return exists ? prev.map((x) => (x.id === custId ? cleanCustody : x)) : [cleanCustody, ...prev];
@@ -1855,8 +2853,11 @@ export default function App() {
       return;
     }
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    if (isNew && isOffline) {
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanCustody({ ...cleanCustody, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
       const nextQ = enqueueOfflineAction({
         id: custId,
         type: 'custody',
@@ -1864,37 +2865,49 @@ export default function App() {
         payload: cleanCustody,
       });
       setPendingSyncCount(nextQ.length);
-      setCustodyRecords((prev) => [cleanCustody, ...prev]);
+      setCustodyRecords((prev) => {
+        const exists = prev.some((x) => x.id === custId);
+        return exists ? prev.map((x) => (x.id === custId ? cleanCustody : x)) : [cleanCustody, ...prev];
+      });
       showToast(t.offlineSyncQueue);
       return;
     }
 
     try {
       if (isNew) {
-        await setDoc(doc(db, 'custody', custId), {
-          title: cleanCustody.title,
-          holderName: cleanCustody.holderName,
-          amount: cleanCustody.amount,
-          spentAmount: cleanCustody.spentAmount,
-          currency: cleanCustody.currency,
-          status: cleanCustody.status,
-          date: cleanCustody.date,
-          notes: cleanCustody.notes,
-          createdBy: cleanCustody.createdBy,
-          createdAt: serverTimestamp(),
-        });
+        await withNetworkTimeout(
+          setDoc(doc(db, 'custody', custId), {
+            title: cleanCustody.title,
+            holderName: cleanCustody.holderName,
+            amount: cleanCustody.amount,
+            spentAmount: cleanCustody.spentAmount,
+            currency: cleanCustody.currency,
+            status: cleanCustody.status,
+            date: cleanCustody.date,
+            notes: cleanCustody.notes,
+            createdBy: cleanCustody.createdBy,
+            createdAt: serverTimestamp(),
+          }),
+          3500
+        );
       } else {
-        await updateDoc(doc(db, 'custody', custId), {
-          title: cleanCustody.title,
-          holderName: cleanCustody.holderName,
-          amount: cleanCustody.amount,
-          spentAmount: cleanCustody.spentAmount,
-          currency: cleanCustody.currency,
-          status: cleanCustody.status,
-          date: cleanCustody.date,
-          notes: cleanCustody.notes,
-          createdBy: cleanCustody.createdBy,
-        });
+        await withNetworkTimeout(
+          updateDoc(doc(db, 'custody', custId), {
+            title: cleanCustody.title,
+            holderName: cleanCustody.holderName,
+            amount: cleanCustody.amount,
+            spentAmount: cleanCustody.spentAmount,
+            currency: cleanCustody.currency,
+            status: cleanCustody.status,
+            date: cleanCustody.date,
+            notes: cleanCustody.notes,
+            createdBy: cleanCustody.createdBy,
+          }),
+          3500
+        );
+      }
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ custodyIds: [custId] }, activeLanBase).catch(() => {});
       }
       await recordAuditLog(
         'CUSTODY_SAVE',
@@ -1904,8 +2917,7 @@ export default function App() {
       );
       showToast(t.saveChanges);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (isNew && (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network'))) {
+      if (isNetworkFailure(err)) {
         const nextQ = enqueueOfflineAction({
           id: custId,
           type: 'custody',
@@ -1913,7 +2925,10 @@ export default function App() {
           payload: cleanCustody,
         });
         setPendingSyncCount(nextQ.length);
-        setCustodyRecords((prev) => [cleanCustody, ...prev]);
+        setCustodyRecords((prev) => {
+          const exists = prev.some((x) => x.id === custId);
+          return exists ? prev.map((x) => (x.id === custId ? cleanCustody : x)) : [cleanCustody, ...prev];
+        });
         showToast(t.offlineSyncQueue);
         return;
       }
@@ -1922,82 +2937,201 @@ export default function App() {
   };
 
   const handleDeleteCustody = async (custody: CustodyRecord) => {
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setCustodyRecords((prev) => prev.filter((x) => x.id !== custody.id));
       await recordAuditLog('CUSTODY_DELETE', 'custody', custody.id, `Deleted custody ${custody.title}`);
       showToast(t.deleteItem);
       return;
     }
+    if (activeLanBase && networkMode !== 'cloud') {
+      deleteLanCustody(custody.id, activeLanBase).catch(() => {});
+    }
+    if (!isCloudStaff || !canUseCloud) {
+      setCustodyRecords((prev) => prev.filter((x) => x.id !== custody.id));
+      const nextQ = enqueueOfflineAction({
+        id: custody.id,
+        type: 'custody_delete',
+        createdAtMs: Date.now(),
+        payload: { id: custody.id },
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.deleteItem);
+      return;
+    }
     try {
-      await deleteDoc(doc(db, 'custody', custody.id));
+      await withNetworkTimeout(deleteDoc(doc(db, 'custody', custody.id)), 3500);
       await recordAuditLog('CUSTODY_DELETE', 'custody', custody.id, `Deleted custody ${custody.title}`);
       showToast(t.deleteItem);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setCustodyRecords((prev) => prev.filter((x) => x.id !== custody.id));
+        const nextQ = enqueueOfflineAction({
+          id: custody.id,
+          type: 'custody_delete',
+          createdAtMs: Date.now(),
+          payload: { id: custody.id },
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.deleteItem);
+        return;
+      }
       handleFirestoreError(err, OperationType.DELETE, `custody/${custody.id}`);
     }
   };
 
   const handleSaveMenuItem = async (item: MenuItem) => {
-    if (isDemoMode && !isStaff) {
+    const cleanItem: MenuItem = {
+      ...item,
+      priceUsd: Number(item.priceUsd) || 0,
+      priceEgp: Number(item.priceEgp) || 0,
+      priceEur: Number(item.priceEur) || 0,
+      imageUrl: (item.imageUrl || '/freshly-images/ic_classic.webp').slice(0, 350000),
+      available: Boolean(item.available),
+      featured: Boolean(item.featured),
+      prepMinutes: Math.min(180, Math.max(1, Number(item.prepMinutes) || 5)),
+      calories: Math.min(5000, Math.max(0, Number(item.calories) || 0)),
+      inventoryId: (item.inventoryId || '').slice(0, 64),
+      nameAr: (item.nameAr || item.nameEn || 'Drink').slice(0, 100),
+      nameEn: (item.nameEn || item.nameAr || 'Drink').slice(0, 100),
+      nameFr: (item.nameFr || item.nameEn || item.nameAr || 'Boisson').slice(0, 100),
+      nameDe: (item.nameDe || item.nameEn || item.nameAr || 'Getränk').slice(0, 100),
+      nameRu: (item.nameRu || item.nameEn || item.nameAr || 'Напиток').slice(0, 100),
+      descAr: (item.descAr || '').slice(0, 300),
+      descEn: (item.descEn || '').slice(0, 300),
+      descFr: (item.descFr || '').slice(0, 300),
+      descDe: (item.descDe || '').slice(0, 300),
+      descRu: (item.descRu || '').slice(0, 300),
+    };
+
+    if (isPureDemo) {
       setItems((prev) => {
-        const exists = prev.some((x) => x.id === item.id);
-        return exists ? prev.map((x) => (x.id === item.id ? item : x)) : [item, ...prev];
+        const exists = prev.some((x) => x.id === cleanItem.id);
+        return exists ? prev.map((x) => (x.id === cleanItem.id ? cleanItem : x)) : [cleanItem, ...prev];
       });
       await recordAuditLog(
         'MENU_ITEM_SAVE',
         'menu_item',
-        item.id,
-        `${item.nameEn} (${item.priceEgp} EGP / €${item.priceEur} / $${item.priceUsd})`
+        cleanItem.id,
+        `${cleanItem.nameEn} (${cleanItem.priceEgp} EGP / €${cleanItem.priceEur} / $${cleanItem.priceUsd})`
       );
       return;
     }
-    const { id } = item;
-    try {
-      await setDoc(doc(db, 'menu_items', id), {
-        categoryId: item.categoryId,
-        priceUsd: Number(item.priceUsd) || 0,
-        priceEgp: Number(item.priceEgp) || 0,
-        priceEur: Number(item.priceEur) || 0,
-        imageUrl: (item.imageUrl || '/freshly-images/ic_classic.webp').slice(0, 350000),
-        available: Boolean(item.available),
-        featured: Boolean(item.featured),
-        prepMinutes: Math.min(180, Math.max(1, Number(item.prepMinutes) || 5)),
-        calories: Math.min(5000, Math.max(0, Number(item.calories) || 0)),
-        inventoryId: (item.inventoryId || '').slice(0, 64),
-        nameAr: (item.nameAr || item.nameEn || 'Drink').slice(0, 100),
-        nameEn: (item.nameEn || item.nameAr || 'Drink').slice(0, 100),
-        nameFr: (item.nameFr || item.nameEn || item.nameAr || 'Boisson').slice(0, 100),
-        nameDe: (item.nameDe || item.nameEn || item.nameAr || 'Getränk').slice(0, 100),
-        nameRu: (item.nameRu || item.nameEn || item.nameAr || 'Напиток').slice(0, 100),
-        descAr: (item.descAr || '').slice(0, 300),
-        descEn: (item.descEn || '').slice(0, 300),
-        descFr: (item.descFr || '').slice(0, 300),
-        descDe: (item.descDe || '').slice(0, 300),
-        descRu: (item.descRu || '').slice(0, 300),
-        updatedAt: serverTimestamp(),
+
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanMenuItem({ ...cleanItem, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setItems((prev) => {
+        const exists = prev.some((x) => x.id === cleanItem.id);
+        return exists ? prev.map((x) => (x.id === cleanItem.id ? cleanItem : x)) : [cleanItem, ...prev];
       });
+      const nextQ = enqueueOfflineAction({
+        id: cleanItem.id,
+        type: 'menu_item',
+        createdAtMs: Date.now(),
+        payload: cleanItem,
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.offlineSyncQueue);
+      return;
+    }
+
+    const { id } = cleanItem;
+    try {
+      await withNetworkTimeout(
+        setDoc(doc(db, 'menu_items', id), {
+          categoryId: cleanItem.categoryId,
+          priceUsd: cleanItem.priceUsd,
+          priceEgp: cleanItem.priceEgp,
+          priceEur: cleanItem.priceEur,
+          imageUrl: cleanItem.imageUrl,
+          available: cleanItem.available,
+          featured: cleanItem.featured,
+          prepMinutes: cleanItem.prepMinutes,
+          calories: cleanItem.calories,
+          inventoryId: cleanItem.inventoryId,
+          nameAr: cleanItem.nameAr,
+          nameEn: cleanItem.nameEn,
+          nameFr: cleanItem.nameFr,
+          nameDe: cleanItem.nameDe,
+          nameRu: cleanItem.nameRu,
+          descAr: cleanItem.descAr,
+          descEn: cleanItem.descEn,
+          descFr: cleanItem.descFr,
+          descDe: cleanItem.descDe,
+          descRu: cleanItem.descRu,
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ itemIds: [id] }, activeLanBase).catch(() => {});
+      }
       await recordAuditLog(
         'MENU_ITEM_SAVE',
         'menu_item',
         id,
-        `${item.nameEn} (${item.priceEgp} EGP / €${item.priceEur} / $${item.priceUsd})`
+        `${cleanItem.nameEn} (${cleanItem.priceEgp} EGP / €${cleanItem.priceEur} / $${cleanItem.priceUsd})`
       );
       showToast(t.saveChanges);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setItems((prev) => {
+          const exists = prev.some((x) => x.id === cleanItem.id);
+          return exists ? prev.map((x) => (x.id === cleanItem.id ? cleanItem : x)) : [cleanItem, ...prev];
+        });
+        const nextQ = enqueueOfflineAction({
+          id: cleanItem.id,
+          type: 'menu_item',
+          createdAtMs: Date.now(),
+          payload: cleanItem,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, `menu_items/${id}`);
     }
   };
 
   const handleDeleteMenuItem = async (id: string) => {
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setItems((prev) => prev.filter((x) => x.id !== id));
       await recordAuditLog('MENU_ITEM_DELETE', 'menu_item', id, `Deleted item ${id}`);
       return;
     }
+    if (activeLanBase && networkMode !== 'cloud') {
+      deleteLanMenuItem(id, activeLanBase).catch(() => {});
+    }
+    if (!isCloudStaff || !canUseCloud) {
+      setItems((prev) => prev.filter((x) => x.id !== id));
+      const nextQ = enqueueOfflineAction({
+        id,
+        type: 'menu_item_delete',
+        createdAtMs: Date.now(),
+        payload: { id },
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.deleteItem);
+      return;
+    }
     try {
-      await deleteDoc(doc(db, 'menu_items', id));
+      await withNetworkTimeout(deleteDoc(doc(db, 'menu_items', id)), 3500);
       await recordAuditLog('MENU_ITEM_DELETE', 'menu_item', id, `Deleted item ${id}`);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setItems((prev) => prev.filter((x) => x.id !== id));
+        const nextQ = enqueueOfflineAction({
+          id,
+          type: 'menu_item_delete',
+          createdAtMs: Date.now(),
+          payload: { id },
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.deleteItem);
+        return;
+      }
       handleFirestoreError(err, OperationType.DELETE, `menu_items/${id}`);
     }
   };
@@ -2016,7 +3150,7 @@ export default function App() {
       imageUrl: (category.imageUrl || '').slice(0, 350000),
     };
 
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setCategories((prev) => {
         const exists = prev.some((c) => c.id === cleanCat.id);
         return exists ? prev.map((c) => (c.id === cleanCat.id ? cleanCat : c)) : [...prev, cleanCat];
@@ -2026,83 +3160,191 @@ export default function App() {
       return;
     }
 
-    try {
-      await setDoc(doc(db, 'menu_categories', cleanCat.id), {
-        slug: cleanCat.slug,
-        iconName: cleanCat.iconName,
-        sortOrder: cleanCat.sortOrder,
-        nameAr: cleanCat.nameAr,
-        nameEn: cleanCat.nameEn,
-        nameFr: cleanCat.nameFr,
-        nameDe: cleanCat.nameDe,
-        nameRu: cleanCat.nameRu,
-        imageUrl: cleanCat.imageUrl || '',
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanCategory({ ...cleanCat, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setCategories((prev) => {
+        const exists = prev.some((c) => c.id === cleanCat.id);
+        return exists ? prev.map((c) => (c.id === cleanCat.id ? cleanCat : c)) : [...prev, cleanCat];
       });
+      const nextQ = enqueueOfflineAction({
+        id: cleanCat.id,
+        type: 'menu_category',
+        createdAtMs: Date.now(),
+        payload: cleanCat,
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.offlineSyncQueue);
+      return;
+    }
+
+    try {
+      await withNetworkTimeout(
+        setDoc(doc(db, 'menu_categories', cleanCat.id), {
+          slug: cleanCat.slug,
+          iconName: cleanCat.iconName,
+          sortOrder: cleanCat.sortOrder,
+          nameAr: cleanCat.nameAr,
+          nameEn: cleanCat.nameEn,
+          nameFr: cleanCat.nameFr,
+          nameDe: cleanCat.nameDe,
+          nameRu: cleanCat.nameRu,
+          imageUrl: cleanCat.imageUrl || '',
+        }),
+        3500
+      );
       await recordAuditLog('MENU_CATEGORY_SAVE', 'menu_category', cleanCat.id, `Updated ${cleanCat.nameEn}`);
       showToast(t.saveChanges);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setCategories((prev) => {
+          const exists = prev.some((c) => c.id === cleanCat.id);
+          return exists ? prev.map((c) => (c.id === cleanCat.id ? cleanCat : c)) : [...prev, cleanCat];
+        });
+        const nextQ = enqueueOfflineAction({
+          id: cleanCat.id,
+          type: 'menu_category',
+          createdAtMs: Date.now(),
+          payload: cleanCat,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, `menu_categories/${cleanCat.id}`);
     }
   };
 
   const handleSaveInventoryItem = async (inv: InventoryItem) => {
-    if (isDemoMode && !isStaff) {
+    const cleanInv: InventoryItem = {
+      ...inv,
+      sku: (inv.sku || 'SKU').slice(0, 40),
+      nameAr: (inv.nameAr || inv.nameEn || 'Item').slice(0, 80),
+      nameEn: (inv.nameEn || inv.nameAr || 'Item').slice(0, 80),
+      unit: (inv.unit || 'unit').slice(0, 20),
+      quantity: Math.max(0, Number(inv.quantity) || 0),
+      minThreshold: Math.max(0, Number(inv.minThreshold) || 0),
+      costPerUnitUsd: Math.max(0, Number(inv.costPerUnitUsd) || 0),
+      supplier: (inv.supplier || '').slice(0, 80),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isPureDemo) {
       setInventory((prev) => {
-        const exists = prev.some((x) => x.id === inv.id);
-        return exists ? prev.map((x) => (x.id === inv.id ? inv : x)) : [inv, ...prev];
+        const exists = prev.some((x) => x.id === cleanInv.id);
+        return exists ? prev.map((x) => (x.id === cleanInv.id ? cleanInv : x)) : [cleanInv, ...prev];
       });
       showToast(t.saveChanges);
       return;
     }
-    const { id } = inv;
-    try {
-      await setDoc(doc(db, 'inventory', id), {
-        sku: (inv.sku || 'SKU').slice(0, 40),
-        nameAr: (inv.nameAr || inv.nameEn || 'Item').slice(0, 80),
-        nameEn: (inv.nameEn || inv.nameAr || 'Item').slice(0, 80),
-        unit: (inv.unit || 'unit').slice(0, 20),
-        quantity: Math.max(0, Number(inv.quantity) || 0),
-        minThreshold: Math.max(0, Number(inv.minThreshold) || 0),
-        costPerUnitUsd: Math.max(0, Number(inv.costPerUnitUsd) || 0),
-        supplier: (inv.supplier || '').slice(0, 80),
-        updatedAt: serverTimestamp(),
+
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanInventory({ ...cleanInv, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setInventory((prev) => {
+        const exists = prev.some((x) => x.id === cleanInv.id);
+        return exists ? prev.map((x) => (x.id === cleanInv.id ? cleanInv : x)) : [cleanInv, ...prev];
       });
-      await recordAuditLog('INVENTORY_SAVE', 'inventory', id, `${inv.sku} (${inv.quantity} ${inv.unit})`);
+      const nextQ = enqueueOfflineAction({
+        id: cleanInv.id,
+        type: 'inventory',
+        createdAtMs: Date.now(),
+        payload: cleanInv,
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.offlineSyncQueue);
+      return;
+    }
+
+    const { id } = cleanInv;
+    try {
+      await withNetworkTimeout(
+        setDoc(doc(db, 'inventory', id), {
+          sku: cleanInv.sku,
+          nameAr: cleanInv.nameAr,
+          nameEn: cleanInv.nameEn,
+          unit: cleanInv.unit,
+          quantity: cleanInv.quantity,
+          minThreshold: cleanInv.minThreshold,
+          costPerUnitUsd: cleanInv.costPerUnitUsd,
+          supplier: cleanInv.supplier,
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ inventoryIds: [id] }, activeLanBase).catch(() => {});
+      }
+      await recordAuditLog('INVENTORY_SAVE', 'inventory', id, `${cleanInv.sku} (${cleanInv.quantity} ${cleanInv.unit})`);
       showToast(t.saveChanges);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setInventory((prev) => {
+          const exists = prev.some((x) => x.id === cleanInv.id);
+          return exists ? prev.map((x) => (x.id === cleanInv.id ? cleanInv : x)) : [cleanInv, ...prev];
+        });
+        const nextQ = enqueueOfflineAction({
+          id: cleanInv.id,
+          type: 'inventory',
+          createdAtMs: Date.now(),
+          payload: cleanInv,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, `inventory/${id}`);
     }
   };
 
   const handleDeleteInventoryItem = async (id: string) => {
-    if (isDemoMode && !isStaff) {
+    if (isPureDemo) {
       setInventory((prev) => prev.filter((x) => x.id !== id));
       await recordAuditLog('INVENTORY_DELETE', 'inventory', id, `Deleted stock ${id}`);
       showToast(t.deleteItem);
       return;
     }
+    if (activeLanBase && networkMode !== 'cloud') {
+      deleteLanInventory(id, activeLanBase).catch(() => {});
+    }
+    if (!isCloudStaff || !canUseCloud) {
+      setInventory((prev) => prev.filter((x) => x.id !== id));
+      const nextQ = enqueueOfflineAction({
+        id,
+        type: 'inventory_delete',
+        createdAtMs: Date.now(),
+        payload: { id },
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.deleteItem);
+      return;
+    }
     try {
-      await deleteDoc(doc(db, 'inventory', id));
+      await withNetworkTimeout(deleteDoc(doc(db, 'inventory', id)), 3500);
       await recordAuditLog('INVENTORY_DELETE', 'inventory', id, `Deleted stock ${id}`);
       showToast(t.deleteItem);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setInventory((prev) => prev.filter((x) => x.id !== id));
+        const nextQ = enqueueOfflineAction({
+          id,
+          type: 'inventory_delete',
+          createdAtMs: Date.now(),
+          payload: { id },
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.deleteItem);
+        return;
+      }
       handleFirestoreError(err, OperationType.DELETE, `inventory/${id}`);
     }
   };
 
   const handleSaveDeal = async (deal: ExclusiveDeal) => {
-    if (isDemoMode && !isStaff) {
-      setDeals((prev) => {
-        const exists = prev.some((x) => x.id === deal.id);
-        return exists ? prev.map((x) => (x.id === deal.id ? deal : x)) : [deal, ...prev];
-      });
-      if (deal.active) {
-        playOrderAlertChime('deal');
-        showBackgroundNotification(deal.titleEn, deal.messageEn, `deal-${deal.id}`);
-      }
-      return;
-    }
-    const { id } = deal;
     const cleanDealFields = {
       titleAr: (deal.titleAr || deal.titleEn || 'عرض خاص').slice(0, 100),
       titleEn: (deal.titleEn || deal.titleAr || 'Special Deal').slice(0, 100),
@@ -2116,22 +3358,75 @@ export default function App() {
       active: Boolean(deal.active),
       ...(deal.validDate ? { validDate: deal.validDate.slice(0, 30) } : {}),
     };
-    try {
-      const existingSnap = await getDoc(doc(db, 'deals', id));
-      if (existingSnap.exists()) {
-        await updateDoc(doc(db, 'deals', id), cleanDealFields);
-      } else {
-        await setDoc(doc(db, 'deals', id), {
-          ...cleanDealFields,
-          createdAt: serverTimestamp(),
-        });
-      }
-      if (deal.active) {
+    const cleanDeal: ExclusiveDeal = { ...deal, ...cleanDealFields };
+
+    if (isPureDemo) {
+      setDeals((prev) => {
+        const exists = prev.some((x) => x.id === cleanDeal.id);
+        return exists ? prev.map((x) => (x.id === cleanDeal.id ? cleanDeal : x)) : [cleanDeal, ...prev];
+      });
+      if (cleanDeal.active) {
         playOrderAlertChime('deal');
-        showBackgroundNotification(deal.titleEn, deal.messageEn, `deal-${id}`);
+        showBackgroundNotification(cleanDeal.titleEn, cleanDeal.messageEn, `deal-${cleanDeal.id}`);
+      }
+      return;
+    }
+
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanDeal({ ...cleanDeal, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setDeals((prev) => {
+        const exists = prev.some((x) => x.id === cleanDeal.id);
+        return exists ? prev.map((x) => (x.id === cleanDeal.id ? cleanDeal : x)) : [cleanDeal, ...prev];
+      });
+      const nextQ = enqueueOfflineAction({
+        id: cleanDeal.id,
+        type: 'deal',
+        createdAtMs: Date.now(),
+        payload: cleanDeal,
+      });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.offlineSyncQueue);
+      return;
+    }
+
+    const { id } = cleanDeal;
+    try {
+      const existingSnap = await withNetworkTimeout(getDoc(doc(db, 'deals', id)), 3500);
+      if (existingSnap.exists()) {
+        await withNetworkTimeout(updateDoc(doc(db, 'deals', id), cleanDealFields), 3500);
+      } else {
+        await withNetworkTimeout(
+          setDoc(doc(db, 'deals', id), {
+            ...cleanDealFields,
+            createdAt: serverTimestamp(),
+          }),
+          3500
+        );
+      }
+      if (cleanDeal.active) {
+        playOrderAlertChime('deal');
+        showBackgroundNotification(cleanDeal.titleEn, cleanDeal.messageEn, `deal-${id}`);
       }
       showToast(t.saveChanges);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setDeals((prev) => {
+          const exists = prev.some((x) => x.id === cleanDeal.id);
+          return exists ? prev.map((x) => (x.id === cleanDeal.id ? cleanDeal : x)) : [cleanDeal, ...prev];
+        });
+        const nextQ = enqueueOfflineAction({
+          id: cleanDeal.id,
+          type: 'deal',
+          createdAtMs: Date.now(),
+          payload: cleanDeal,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, `deals/${id}`);
     }
   };
@@ -2334,51 +3629,88 @@ export default function App() {
     if (isNativeApp) {
       ensureNativeNotificationChannel(next.orderAlertTone || 'maritime_bell').catch(() => {});
     }
-    if (isDemoMode && !isStaff) {
-      setSettings(next);
+    const cleanSettings: CafeSettings = {
+      cafeName: (next.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
+      tagline: (next.tagline || '').slice(0, 160),
+      logoPalette: next.logoPalette || 'aegean',
+      appTheme: next.appTheme || 'coastal_gold',
+      defaultCurrency: next.defaultCurrency || 'EGP',
+      rateEgpPerUsd: Math.max(0.01, Number(next.rateEgpPerUsd) || 50),
+      rateEurPerUsd: Math.max(0.01, Number(next.rateEurPerUsd) || 0.9259),
+      taxPercent: Math.min(50, Math.max(0, Number(next.taxPercent) || 0)),
+      serviceFeePercent: Math.min(50, Math.max(0, Number(next.serviceFeePercent) || 0)),
+      tableCount: Math.min(200, Math.max(1, Number(next.tableCount) || 20)),
+      thermalWidth: next.thermalWidth || '80mm',
+      receiptFooter: (next.receiptFooter || '').slice(0, 200),
+      soundAlertsEnabled: Boolean(next.soundAlertsEnabled),
+      orderAlertTone: next.orderAlertTone || 'maritime_bell',
+      logoUrl: typeof next.logoUrl === 'string' ? next.logoUrl.slice(0, 350000) : '',
+      todaysOffersTitle: typeof next.todaysOffersTitle === 'string' ? next.todaysOffersTitle.slice(0, 100) : '',
+      todaysOffersSubtitle: typeof next.todaysOffersSubtitle === 'string' ? next.todaysOffersSubtitle.slice(0, 160) : '',
+      qrLogoUrl: typeof next.qrLogoUrl === 'string' ? next.qrLogoUrl.slice(0, 350000) : '',
+      qrTitle: typeof next.qrTitle === 'string' ? next.qrTitle.slice(0, 80) : '',
+      qrSubtitle: typeof next.qrSubtitle === 'string' ? next.qrSubtitle.slice(0, 160) : '',
+      qrHeadline: typeof next.qrHeadline === 'string' ? next.qrHeadline.slice(0, 100) : '',
+      qrFooterText: typeof next.qrFooterText === 'string' ? next.qrFooterText.slice(0, 160) : '',
+    };
+
+    if (isPureDemo) {
+      setSettings(cleanSettings);
       await recordAuditLog(
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'} · Tone=${next.orderAlertTone || 'maritime_bell'}`
+        `1 USD=${cleanSettings.rateEgpPerUsd} EGP · Tax=${cleanSettings.taxPercent}% · Theme=${cleanSettings.appTheme || 'coastal_gold'} · Tone=${cleanSettings.orderAlertTone || 'maritime_bell'}`
       );
       showToast(t.saveChanges);
       return;
     }
-    try {
-      await setDoc(doc(db, 'cafe_settings', 'storefront'), {
-        cafeName: (next.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
-        tagline: (next.tagline || '').slice(0, 160),
-        logoPalette: next.logoPalette || 'aegean',
-        appTheme: next.appTheme || 'coastal_gold',
-        defaultCurrency: next.defaultCurrency || 'EGP',
-        rateEgpPerUsd: Math.max(0.01, Number(next.rateEgpPerUsd) || 50),
-        rateEurPerUsd: Math.max(0.01, Number(next.rateEurPerUsd) || 0.9259),
-        taxPercent: Math.min(50, Math.max(0, Number(next.taxPercent) || 0)),
-        serviceFeePercent: Math.min(50, Math.max(0, Number(next.serviceFeePercent) || 0)),
-        tableCount: Math.min(200, Math.max(1, Number(next.tableCount) || 20)),
-        thermalWidth: next.thermalWidth || '80mm',
-        receiptFooter: (next.receiptFooter || '').slice(0, 200),
-        soundAlertsEnabled: Boolean(next.soundAlertsEnabled),
-        orderAlertTone: next.orderAlertTone || 'maritime_bell',
-        logoUrl: typeof next.logoUrl === 'string' ? next.logoUrl.slice(0, 350000) : '',
-        todaysOffersTitle: typeof next.todaysOffersTitle === 'string' ? next.todaysOffersTitle.slice(0, 100) : '',
-        todaysOffersSubtitle: typeof next.todaysOffersSubtitle === 'string' ? next.todaysOffersSubtitle.slice(0, 160) : '',
-        qrLogoUrl: typeof next.qrLogoUrl === 'string' ? next.qrLogoUrl.slice(0, 350000) : '',
-        qrTitle: typeof next.qrTitle === 'string' ? next.qrTitle.slice(0, 80) : '',
-        qrSubtitle: typeof next.qrSubtitle === 'string' ? next.qrSubtitle.slice(0, 160) : '',
-        qrHeadline: typeof next.qrHeadline === 'string' ? next.qrHeadline.slice(0, 100) : '',
-        qrFooterText: typeof next.qrFooterText === 'string' ? next.qrFooterText.slice(0, 160) : '',
-        updatedAt: serverTimestamp(),
+
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanSettings({ ...cleanSettings, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setSettings(cleanSettings);
+      const nextQ = enqueueOfflineAction({
+        id: 'storefront',
+        type: 'settings',
+        createdAtMs: Date.now(),
+        payload: cleanSettings,
       });
+      setPendingSyncCount(nextQ.length);
+      showToast(t.offlineSyncQueue);
+      return;
+    }
+
+    try {
+      await withNetworkTimeout(
+        setDoc(doc(db, 'cafe_settings', 'storefront'), {
+          ...cleanSettings,
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
       await recordAuditLog(
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${next.rateEgpPerUsd} EGP · Tax=${next.taxPercent}% · Theme=${next.appTheme || 'coastal_gold'} · Tone=${next.orderAlertTone || 'maritime_bell'}`
+        `1 USD=${cleanSettings.rateEgpPerUsd} EGP · Tax=${cleanSettings.taxPercent}% · Theme=${cleanSettings.appTheme || 'coastal_gold'} · Tone=${cleanSettings.orderAlertTone || 'maritime_bell'}`
       );
       showToast(t.saveChanges);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setSettings(cleanSettings);
+        const nextQ = enqueueOfflineAction({
+          id: 'storefront',
+          type: 'settings',
+          createdAtMs: Date.now(),
+          payload: cleanSettings,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(t.offlineSyncQueue);
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, 'cafe_settings/storefront');
     }
   };
@@ -2389,9 +3721,10 @@ export default function App() {
       Math.floor(100 + Math.random() * 900)
     )}`;
     const safeOpening = Math.max(0, Number(openingCashEgp) || 0);
+    const nowIso = new Date().toISOString();
     const baseData = {
       shiftNumber,
-      openedBy: (user?.email || 'local-staff').slice(0, 120),
+      openedBy: (user?.email || rememberedStaff?.email || 'local-staff').slice(0, 120),
       closedBy: '',
       openingCashEgp: safeOpening,
       closingCashEgp: 0,
@@ -2405,24 +3738,59 @@ export default function App() {
       status: 'open' as const,
       closedAtIso: '',
     };
+    const localShift: ShiftReport = { id: shiftId, ...baseData, openedAt: nowIso, updatedAt: nowIso };
 
-    if (isDemoMode && !isStaff) {
-      const nowIso = new Date().toISOString();
-      setShifts((prev) => [{ id: shiftId, ...baseData, openedAt: nowIso, updatedAt: nowIso }, ...prev]);
+    if (isPureDemo) {
+      setShifts((prev) => [localShift, ...prev]);
       await recordAuditLog('SHIFT_OPEN', 'shift', shiftId, `${shiftNumber} opened (${safeOpening} EGP)`);
       showToast(`${shiftNumber} · ${t.openShift}`);
       return;
     }
 
-    try {
-      await setDoc(doc(db, 'shifts', shiftId), {
-        ...baseData,
-        openedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanShift({ ...localShift, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setShifts((prev) => [localShift, ...prev]);
+      const nextQ = enqueueOfflineAction({
+        id: shiftId,
+        type: 'shift',
+        createdAtMs: Date.now(),
+        payload: localShift,
       });
+      setPendingSyncCount(nextQ.length);
+      showToast(`${shiftNumber} · ${t.offlineSyncQueue}`);
+      return;
+    }
+
+    try {
+      await withNetworkTimeout(
+        setDoc(doc(db, 'shifts', shiftId), {
+          ...baseData,
+          openedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ shiftIds: [shiftId] }, activeLanBase).catch(() => {});
+      }
       await recordAuditLog('SHIFT_OPEN', 'shift', shiftId, `${shiftNumber} opened (${safeOpening} EGP)`);
       showToast(`${shiftNumber} · ${t.openShift}`);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setShifts((prev) => [localShift, ...prev]);
+        const nextQ = enqueueOfflineAction({
+          id: shiftId,
+          type: 'shift',
+          createdAtMs: Date.now(),
+          payload: localShift,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(`${shiftNumber} · ${t.offlineSyncQueue}`);
+        return;
+      }
       handleFirestoreError(err, OperationType.CREATE, `shifts/${shiftId}`);
     }
   };
@@ -2441,23 +3809,18 @@ export default function App() {
     }
   ) => {
     const closedAtIso = new Date().toISOString();
-    const closedBy = (user?.email || 'local-staff').slice(0, 120);
+    const closedBy = (user?.email || rememberedStaff?.email || 'local-staff').slice(0, 120);
+    const closedShift: ShiftReport = {
+      ...shift,
+      ...payload,
+      closedBy,
+      status: 'closed',
+      closedAtIso,
+      updatedAt: closedAtIso,
+    };
 
-    if (isDemoMode && !isStaff) {
-      setShifts((prev) =>
-        prev.map((s) =>
-          s.id === shift.id
-            ? {
-                ...s,
-                ...payload,
-                closedBy,
-                status: 'closed',
-                closedAtIso,
-                updatedAt: closedAtIso,
-              }
-            : s
-        )
-      );
+    if (isPureDemo) {
+      setShifts((prev) => prev.map((s) => (s.id === shift.id ? closedShift : s)));
       await recordAuditLog(
         'SHIFT_CLOSE',
         'shift',
@@ -2468,21 +3831,44 @@ export default function App() {
       return;
     }
 
-    try {
-      await updateDoc(doc(db, 'shifts', shift.id), {
-        closedBy,
-        closingCashEgp: payload.closingCashEgp,
-        expectedCashEgp: payload.expectedCashEgp,
-        varianceEgp: payload.varianceEgp,
-        totalOrders: payload.totalOrders,
-        totalConvertedEgp: payload.totalConvertedEgp,
-        totalsByCurrency: payload.totalsByCurrency,
-        totalsByPayment: payload.totalsByPayment,
-        notes: payload.notes.slice(0, 300),
-        status: 'closed',
-        closedAtIso,
-        updatedAt: serverTimestamp(),
+    if (activeLanBase && networkMode !== 'cloud') {
+      postLanShift({ ...closedShift, cloudSynced: false }, activeLanBase).catch(() => {});
+    }
+
+    if (!isCloudStaff || !canUseCloud) {
+      setShifts((prev) => prev.map((s) => (s.id === shift.id ? closedShift : s)));
+      const nextQ = enqueueOfflineAction({
+        id: shift.id,
+        type: 'shift',
+        createdAtMs: Date.now(),
+        payload: closedShift,
       });
+      setPendingSyncCount(nextQ.length);
+      showToast(`${shift.shiftNumber} · Z-Report`);
+      return;
+    }
+
+    try {
+      await withNetworkTimeout(
+        updateDoc(doc(db, 'shifts', shift.id), {
+          closedBy,
+          closingCashEgp: payload.closingCashEgp,
+          expectedCashEgp: payload.expectedCashEgp,
+          varianceEgp: payload.varianceEgp,
+          totalOrders: payload.totalOrders,
+          totalConvertedEgp: payload.totalConvertedEgp,
+          totalsByCurrency: payload.totalsByCurrency,
+          totalsByPayment: payload.totalsByPayment,
+          notes: payload.notes.slice(0, 300),
+          status: 'closed',
+          closedAtIso,
+          updatedAt: serverTimestamp(),
+        }),
+        3500
+      );
+      if (activeLanBase && networkMode !== 'cloud') {
+        markLanRecordsSynced({ shiftIds: [shift.id] }, activeLanBase).catch(() => {});
+      }
       await recordAuditLog(
         'SHIFT_CLOSE',
         'shift',
@@ -2491,6 +3877,18 @@ export default function App() {
       );
       showToast(`${shift.shiftNumber} · Z-Report`);
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        setShifts((prev) => prev.map((s) => (s.id === shift.id ? closedShift : s)));
+        const nextQ = enqueueOfflineAction({
+          id: shift.id,
+          type: 'shift',
+          createdAtMs: Date.now(),
+          payload: closedShift,
+        });
+        setPendingSyncCount(nextQ.length);
+        showToast(`${shift.shiftNumber} · Z-Report`);
+        return;
+      }
       handleFirestoreError(err, OperationType.UPDATE, `shifts/${shift.id}`);
     }
   };
@@ -2988,8 +4386,26 @@ export default function App() {
               isAdmin={isStaff}
               isDemoMode={isDemoMode}
               staffRole={effectiveRole}
-              userEmail={user?.email || null}
-              userUid={user?.uid || null}
+              staffPermissions={effectiveStaffPermissions ?? undefined}
+              userEmail={user?.email || (offlineStaffUnlocked ? rememberedStaff?.email : null) || null}
+              userUid={user?.uid || (offlineStaffUnlocked ? rememberedStaff?.uid : null) || null}
+              rememberedStaffEmail={rememberedStaff?.email || null}
+              offlineStaffUnlocked={offlineStaffUnlocked}
+              onUnlockOfflineStaff={() => setOfflineStaffUnlocked(true)}
+              networkMode={networkMode}
+              onChangeNetworkMode={(m) => {
+                setNetworkModeState(m);
+                persistNetworkMode(m);
+              }}
+              lanServerUrl={lanServerUrl}
+              onChangeLanServerUrl={(u) => {
+                const n = normalizeLanBaseUrl(u);
+                setLanServerUrlState(n);
+                persistLanServerUrl(n);
+              }}
+              lanConnected={lanConnected}
+              lanHubInfo={lanHubInfo}
+              isBrowserOnline={isBrowserOnline}
               staffMembers={staffMembers}
               staffInvites={staffInvites}
               shifts={shifts}
@@ -3057,6 +4473,9 @@ export default function App() {
               }}
               onSignOut={async () => {
                 setAuthErrorMsg(null);
+                clearRememberedStaff();
+                setRememberedStaff(null);
+                setOfflineStaffUnlocked(false);
                 await signOutAdmin();
                 setIsDemoMode(false);
               }}
@@ -3221,7 +4640,12 @@ export default function App() {
         </div>
       )}
 
-      <OfflineIndicator lang={lang} />
+      <OfflineIndicator
+        lang={lang}
+        lanConnected={lanConnected}
+        networkMode={networkMode}
+        pendingSyncCount={pendingSyncCount}
+      />
     </div>
   );
 }
