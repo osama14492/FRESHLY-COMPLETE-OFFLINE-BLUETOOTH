@@ -8,7 +8,7 @@ on:
         required: false
         default: '1.0'
   push:
-    branches: [ main, master ]
+    branches: [ main, master, feature/bluetooth-ordering ]
 
 permissions:
   contents: write
@@ -356,6 +356,7 @@ jobs:
           retention-days: 90
 
       - name: Publish Direct Download APK to GitHub Releases
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_NUM: ${{ github.run_number }}
