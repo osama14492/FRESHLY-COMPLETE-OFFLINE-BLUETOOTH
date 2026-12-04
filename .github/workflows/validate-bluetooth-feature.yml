@@ -25,6 +25,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --legacy-peer-deps
+      - name: Bluetooth protocol tests
+        run: npm run test:bluetooth
       - name: TypeScript validation
         run: npm run lint
       - name: Production web build
