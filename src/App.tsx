@@ -111,6 +111,7 @@ import {
   SupportTicket,
 } from './types/cafe';
 import { resolveEffectivePermissions } from './utils/permissions';
+import { decodeBluetoothOrder } from './utils/bluetoothOrderProtocol';
 import {
   DEFAULT_SETTINGS,
   INITIAL_CATEGORIES,
@@ -317,6 +318,48 @@ export default function App() {
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getOfflineQueue().length);
 
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  // Native BLE cashier receiver: accept only validated, versioned envelopes.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleBluetoothOrder = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      try {
+        const bytes = new TextEncoder().encode(JSON.stringify(detail));
+        const decoded = decodeBluetoothOrder(bytes);
+        if (!decoded.ok) {
+          console.warn('Rejected Bluetooth order:', decoded.reason);
+          return;
+        }
+        const incoming = decoded.envelope.order;
+        if (seenOrderIdsRef.current.has(incoming.id) || orders.some((o) => o.id === incoming.id)) {
+          return;
+        }
+        seenOrderIdsRef.current.add(incoming.id);
+        const normalizedOrder: CafeOrder = {
+          ...incoming,
+          createdAt: incoming.createdAt || decoded.envelope.sentAt,
+          updatedAt: incoming.updatedAt || decoded.envelope.sentAt,
+        };
+        const nextQueue = enqueueOfflineAction({
+          id: normalizedOrder.id,
+          type: 'order',
+          createdAtMs: Date.now(),
+          payload: normalizedOrder,
+        });
+        setPendingSyncCount(nextQueue.length);
+        setOrders((prev) => [normalizedOrder, ...prev.filter((o) => o.id !== normalizedOrder.id)]);
+        if (normalizedOrder.status === 'pending' && settingsRef.current.soundAlertsEnabled) {
+          playOrderAlertChime('new_order', settingsRef.current.orderAlertTone);
+        }
+        showToast(`Bluetooth · #${normalizedOrder.orderNumber}`);
+      } catch (error) {
+        console.warn('Bluetooth order processing failed:', error);
+      }
+    };
+    window.addEventListener('freshly:bluetooth-order', handleBluetoothOrder);
+    return () => window.removeEventListener('freshly:bluetooth-order', handleBluetoothOrder);
+  }, [orders]);
+
   const initialOrdersLoadedRef = useRef<boolean>(false);
   const lastTrackedStatusRef = useRef<string | null>(null);
   const routeHistoryRef = useRef<AppRoute[]>([params.get('track') ? 'tracker' : 'menu']);
