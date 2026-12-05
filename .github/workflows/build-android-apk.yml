@@ -66,7 +66,7 @@ jobs:
             const fs = require("fs");
             const p = "android/app/build.gradle";
             let g = fs.readFileSync(p, "utf8");
-            const appId = "com.freshly.bluetooth";
+            const appId = "com.osamaashraf.freshlybluetooth";
 
             // Support both Groovy and Kotlin-style generated Gradle files.
             if (/namespace\s+["'][^"']+["']/.test(g)) {
@@ -112,9 +112,9 @@ jobs:
             }
 
             // Inject native Android PrintManager JavascriptInterface (window.FreshlyPrint.printHtml)
-            const mainActivityPath = "android/app/src/main/java/com/freshly/bluetooth/MainActivity.java";
+            const mainActivityPath = "android/app/src/main/java/com/osamaashraf/freshlybluetooth/MainActivity.java";
             const mainActivityJava = [
-              "package com.freshly.bluetooth;",
+              "package com.osamaashraf.freshlybluetooth;",
               "",
               "import android.content.Context;",
               "import android.os.Bundle;",
