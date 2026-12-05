@@ -1,12 +1,12 @@
 {
-  "projectId": "trim-climate-cxtlg",
-  "appId": "1:36438241199:web:fac89cedce76271bdf495a",
-  "apiKey": "AIzaSyCTLAt-po318h8LyW1b3Ecnd5sJ712dgbs",
-  "authDomain": "trim-climate-cxtlg.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-769d8012-6836-490c-bbb9-3017cacf8bd2",
-  "storageBucket": "trim-climate-cxtlg.firebasestorage.app",
-  "messagingSenderId": "36438241199",
-  "measurementId": "",
-  "oAuthClientId": "36438241199-lf8rvohbge9up8j9i1932fkgvvjbvc3e.apps.googleusercontent.com",
+  "projectId": "freshly-blu",
+  "appId": "1:63852453086:web:7867fc7ffceaf8d820364f",
+  "apiKey": "AIzaSyDmLqKSz7hbLUvzoJfLYOqqnQsCAxxI8zQ",
+  "authDomain": "freshly-blu.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "freshly-blu.firebasestorage.app",
+  "messagingSenderId": "63852453086",
+  "measurementId": "G-JMHB85J5CC",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }
