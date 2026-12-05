@@ -329,6 +329,12 @@ jobs:
             KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
             keytool -list -keystore android/app/freshly-release.keystore -storepass "$KS_PASS" -alias "$ALIAS_VAL" > /dev/null
             KEY_SHA1=$(keytool -list -v -keystore android/app/freshly-release.keystore -storepass "$KS_PASS" -alias "$ALIAS_VAL" 2>/dev/null | sed -n 's/.*SHA1: //p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+            KEY_SHA256=$(keytool -list -v -keystore android/app/freshly-release.keystore -storepass "$KS_PASS" -alias "$ALIAS_VAL" 2>/dev/null | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+            EXPECTED_RELEASE_SHA256="93504AA5BAE3E04D1F73411D5085D28DA1A308C6E3CAABC17E8AEAB076FE1175"
+            if [ "$KEY_SHA256" != "$EXPECTED_RELEASE_SHA256" ]; then
+              echo "::error::Release keystore is not the same signing certificate used by FRESHLY v1.0.17. Build stopped to protect app updates."
+              exit 1
+            fi
             EXPECTED_GOOGLE_SHA1="6A342A6453B7A9BE95BD894C120DCE57B89D97CF"
             if [ "$KEY_SHA1" != "$EXPECTED_GOOGLE_SHA1" ]; then
               echo "::error::Release keystore SHA-1 does not match the Android OAuth certificate configured in google-services.json."
