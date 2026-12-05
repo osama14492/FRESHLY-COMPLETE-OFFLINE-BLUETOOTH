@@ -55,6 +55,16 @@ jobs:
             npx cap add android
           fi
           mkdir -p assets
+          node <<'NODE'
+            const sharp = require("sharp");
+            const fs = require("fs");
+            const svg = fs.readFileSync("public/freshly-bluetooth-icon.svg");
+            (async () => {
+              await sharp(svg).resize(512, 512).png().toFile("public/pwa-512x512.png");
+              await sharp(svg).resize(512, 512).png().toFile("public/pwa-maskable-512x512.png");
+              await sharp(svg).resize(192, 192).png().toFile("public/pwa-192x192.png");
+            })().catch(err => { console.error(err); process.exit(1); });
+          NODE
           cp public/pwa-512x512.png assets/icon-only.png
           cp public/pwa-maskable-512x512.png assets/icon-foreground.png
           cp public/pwa-512x512.png assets/splash.png
