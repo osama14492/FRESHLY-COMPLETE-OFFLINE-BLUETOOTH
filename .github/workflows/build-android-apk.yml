@@ -70,7 +70,7 @@ jobs:
             const variablesPath = "android/variables.gradle";
             let variablesGradle = fs.readFileSync(variablesPath, "utf8");
             if (!variablesGradle.includes("rgcfaIncludeGoogle")) {
-              variablesGradle = variablesGradle.replace(/ext\s*\{/, "ext {\n    rgcfaIncludeGoogle = true\n    androidxCredentialsVersion = '1.3.0'");
+              variablesGradle = variablesGradle.replace(/ext\s*\{/, "ext {\n    rgcfaIncludeGoogle = true\n    androidxCredentialsVersion = \"1.3.0\"");
             }
             if (!variablesGradle.includes("rgcfaIncludeGoogle = true")) {
               throw new Error("Could not enable Google support in android/variables.gradle");
@@ -84,14 +84,14 @@ jobs:
               if (!/dependencies\s*\{/.test(rootGradle)) {
                 throw new Error("Could not find root Gradle dependencies block for Google Services plugin");
               }
-              rootGradle = rootGradle.replace(/dependencies\s*\{/, (match) => match + "\n        classpath 'com.google.gms:google-services:4.4.2'");
+              rootGradle = rootGradle.replace(/dependencies\s*\{/, (match) => match + "\n        classpath \"com.google.gms:google-services:4.4.2\"");
             }
             fs.writeFileSync(rootGradlePath, rootGradle, "utf8");
 
             const appGradlePath = "android/app/build.gradle";
             let appGradle = fs.readFileSync(appGradlePath, "utf8");
             if (!appGradle.includes("com.google.gms.google-services")) {
-              appGradle += "\napply plugin: 'com.google.gms.google-services'\n";
+              appGradle += "\napply plugin: \"com.google.gms.google-services\"\n";
             }
             fs.writeFileSync(appGradlePath, appGradle, "utf8");
 
