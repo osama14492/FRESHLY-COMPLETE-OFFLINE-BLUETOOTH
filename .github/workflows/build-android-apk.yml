@@ -328,6 +328,12 @@ jobs:
             fi
             KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
             keytool -list -keystore android/app/freshly-release.keystore -storepass "$KS_PASS" -alias "$ALIAS_VAL" > /dev/null
+            KEY_SHA1=$(keytool -list -v -keystore android/app/freshly-release.keystore -storepass "$KS_PASS" -alias "$ALIAS_VAL" 2>/dev/null | sed -n 's/.*SHA1: //p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+            EXPECTED_GOOGLE_SHA1="6A342A6453B7A9BE95BD894C120DCE57B89D97CF"
+            if [ "$KEY_SHA1" != "$EXPECTED_GOOGLE_SHA1" ]; then
+              echo "::error::Release keystore SHA-1 does not match the Android OAuth certificate configured in google-services.json."
+              exit 1
+            fi
             cat <<EOF > android/keystore.properties
           storeFile=freshly-release.keystore
           storePassword=${KS_PASS}
