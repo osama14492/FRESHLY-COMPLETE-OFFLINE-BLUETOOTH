@@ -113,9 +113,9 @@ export type OfflineQueuedAction =
       payload: ItemReview;
     };
 
-const QUEUE_KEY = 'freshly_offline_sync_queue_v1';
-const SNAPSHOT_KEY = 'freshly_offline_snapshot_v1';
-const STAFF_SESSION_KEY = 'freshly_offline_staff_v1';
+const QUEUE_KEY = 'freshly_bluetooth_offline_sync_queue_v1';
+const SNAPSHOT_KEY = 'freshly_bluetooth_offline_snapshot_v1';
+const STAFF_SESSION_KEY = 'freshly_bluetooth_offline_staff_v1';
 
 export function getOfflineQueue(): OfflineQueuedAction[] {
   try {
