@@ -85,9 +85,9 @@ jobs:
             }
 
             // Inject native Android PrintManager JavascriptInterface (window.FreshlyPrint.printHtml)
-            const mainActivityPath = "android/app/src/main/java/com/freshly/beveridge/MainActivity.java";
+            const mainActivityPath = "android/app/src/main/java/com/freshly/bluetooth/MainActivity.java";
             const mainActivityJava = [
-              "package com.freshly.beveridge;",
+              "package com.freshly.bluetooth;",
               "",
               "import android.content.Context;",
               "import android.os.Bundle;",
