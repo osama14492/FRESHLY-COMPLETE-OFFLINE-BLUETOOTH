@@ -7,6 +7,7 @@ export type LogoPalette = 'aegean' | 'lagoon' | 'abyssal' | 'coral_tide';
 export type AppThemeId =
   | 'coastal_gold'
   | 'emerald_marina'
+  | 'sky_blue'
   | 'sunset_amber'
   | 'midnight_velvet'
   | 'ivory_espresso'
