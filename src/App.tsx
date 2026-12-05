@@ -224,19 +224,19 @@ export default function App() {
   const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const isApkAuthBridge = params.get('apkAuth') === '1';
   const initialTable = params.get('room') || params.get('table') || '';
-  const initialTrackId = params.get('track') || safeGetStorage('bluewave_last_order_id');
+  const initialTrackId = params.get('track') || safeGetStorage('freshly_bluetooth_last_order_id');
   const [isNativeApp] = useState<boolean>(() => isCapacitorNative());
   const [bridgeDeepLink, setBridgeDeepLink] = useState<string | null>(null);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [bridgeErr, setBridgeErr] = useState<string | null>(null);
 
   const [lang, setLang] = useState<Language>(() => {
-    const saved = safeGetStorage('bluewave_lang');
+    const saved = safeGetStorage('freshly_bluetooth_lang');
     if (saved && ['ar', 'en', 'fr', 'de', 'ru'].includes(saved)) return saved as Language;
     return 'ar';
   });
   const [currency, setCurrency] = useState<Currency>(() => {
-    const saved = safeGetStorage('bluewave_currency');
+    const saved = safeGetStorage('freshly_bluetooth_currency');
     if (saved && ['EGP', 'EUR', 'USD'].includes(saved)) return saved as Currency;
     return 'EGP';
   });
@@ -551,11 +551,11 @@ export default function App() {
     const meta = LANGUAGE_META[lang];
     document.documentElement.lang = lang;
     document.documentElement.dir = meta.dir;
-    safeSetStorage('bluewave_lang', lang);
+    safeSetStorage('freshly_bluetooth_lang', lang);
   }, [lang]);
 
   useEffect(() => {
-    safeSetStorage('bluewave_currency', currency);
+    safeSetStorage('freshly_bluetooth_currency', currency);
   }, [currency]);
 
   const showToast = (msg: string) => {
@@ -1772,7 +1772,7 @@ export default function App() {
       }
     }
 
-    safeSetStorage('bluewave_last_order_id', orderId);
+    safeSetStorage('freshly_bluetooth_last_order_id', orderId);
     setActiveOrderId(orderId);
     setActiveOrder(localOrder);
     if (isPureDemo || queuedLocally || sentOverLan) {
@@ -1800,7 +1800,7 @@ export default function App() {
     if (localFirst) {
       setActiveOrder(localFirst);
       setActiveOrderId(localFirst.id);
-      safeSetStorage('bluewave_last_order_id', localFirst.id);
+      safeSetStorage('freshly_bluetooth_last_order_id', localFirst.id);
       return;
     }
     if (activeLanBase && networkMode !== 'cloud') {
@@ -1808,7 +1808,7 @@ export default function App() {
       if (lanMatch) {
         setActiveOrder(lanMatch);
         setActiveOrderId(lanMatch.id);
-        safeSetStorage('bluewave_last_order_id', lanMatch.id);
+        safeSetStorage('freshly_bluetooth_last_order_id', lanMatch.id);
         return;
       }
     }
@@ -1825,7 +1825,7 @@ export default function App() {
       if (snap.exists()) {
         setActiveOrderId(snap.id);
         setActiveOrder({ ...(snap.data() as CafeOrder), id: snap.id });
-        safeSetStorage('bluewave_last_order_id', snap.id);
+        safeSetStorage('freshly_bluetooth_last_order_id', snap.id);
         return;
       }
       showToast(lang === 'ar' ? 'لم يتم العثور على الطلب' : 'Order ID not found');
