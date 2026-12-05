@@ -42,7 +42,7 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.addScope('email');
 googleProvider.addScope('profile');
 
-export const ADMIN_EMAIL = 'okamel441@gmail.com';
+export const ADMIN_EMAIL = 'Osama Abocelia14492@gmail.com';
 
 export enum OperationType {
   CREATE = 'create',
