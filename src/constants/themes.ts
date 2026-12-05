@@ -393,7 +393,7 @@ export function getAppTheme(themeId?: AppThemeId): AppThemePreset {
   if (themeId && themeId in APP_THEMES) {
     return APP_THEMES[themeId];
   }
-  return APP_THEMES.coastal_gold;
+  return APP_THEMES.emerald_marina;
 }
 
 export function getThemeDisplayName(theme: AppThemePreset, lang: Language): string {
