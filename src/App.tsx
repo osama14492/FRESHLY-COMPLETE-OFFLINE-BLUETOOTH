@@ -1912,7 +1912,7 @@ export default function App() {
             cafeName: (settings.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
             tagline: (settings.tagline || DEFAULT_SETTINGS.tagline).slice(0, 160),
             logoPalette: settings.logoPalette || 'aegean',
-            appTheme: settings.appTheme || 'coastal_gold',
+            appTheme: settings.appTheme === 'coastal_gold' ? 'emerald_marina' : settings.appTheme || 'emerald_marina',
             defaultCurrency: settings.defaultCurrency || 'EGP',
             rateEgpPerUsd: Number(settings.rateEgpPerUsd) || 50,
             rateEurPerUsd: Number(settings.rateEurPerUsd) || 0.9259,
@@ -3496,7 +3496,7 @@ export default function App() {
             cafeName: (s.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
             tagline: (s.tagline || '').slice(0, 160),
             logoPalette: s.logoPalette || 'aegean',
-            appTheme: s.appTheme || 'coastal_gold',
+            appTheme: s.appTheme === 'coastal_gold' ? 'emerald_marina' : s.appTheme || 'emerald_marina',
             defaultCurrency: s.defaultCurrency || 'EGP',
             rateEgpPerUsd: Math.max(0.01, Number(s.rateEgpPerUsd) || 50),
             rateEurPerUsd: Math.max(0.01, Number(s.rateEurPerUsd) || 0.9259),
@@ -3633,7 +3633,7 @@ export default function App() {
       cafeName: (next.cafeName || DEFAULT_SETTINGS.cafeName).slice(0, 80),
       tagline: (next.tagline || '').slice(0, 160),
       logoPalette: next.logoPalette || 'aegean',
-      appTheme: next.appTheme || 'coastal_gold',
+      appTheme: next.appTheme === 'coastal_gold' ? 'emerald_marina' : next.appTheme || 'emerald_marina',
       defaultCurrency: next.defaultCurrency || 'EGP',
       rateEgpPerUsd: Math.max(0.01, Number(next.rateEgpPerUsd) || 50),
       rateEurPerUsd: Math.max(0.01, Number(next.rateEurPerUsd) || 0.9259),
@@ -3660,7 +3660,7 @@ export default function App() {
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${cleanSettings.rateEgpPerUsd} EGP · Tax=${cleanSettings.taxPercent}% · Theme=${cleanSettings.appTheme || 'coastal_gold'} · Tone=${cleanSettings.orderAlertTone || 'maritime_bell'}`
+        `1 USD=${cleanSettings.rateEgpPerUsd} EGP · Tax=${cleanSettings.taxPercent}% · Theme=${cleanSettings.appTheme || 'emerald_marina'} · Tone=${cleanSettings.orderAlertTone || 'maritime_bell'}`
       );
       showToast(t.saveChanges);
       return;
@@ -3695,7 +3695,7 @@ export default function App() {
         'SETTINGS_FX_UPDATE',
         'cafe_settings',
         'storefront',
-        `1 USD=${cleanSettings.rateEgpPerUsd} EGP · Tax=${cleanSettings.taxPercent}% · Theme=${cleanSettings.appTheme || 'coastal_gold'} · Tone=${cleanSettings.orderAlertTone || 'maritime_bell'}`
+        `1 USD=${cleanSettings.rateEgpPerUsd} EGP · Tax=${cleanSettings.taxPercent}% · Theme=${cleanSettings.appTheme || 'emerald_marina'} · Tone=${cleanSettings.orderAlertTone || 'maritime_bell'}`
       );
       showToast(t.saveChanges);
     } catch (err) {
