@@ -1,6 +1,9 @@
 import { initializeApp } from 'firebase/app';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import {
   getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
   GoogleAuthProvider,
   signInWithCredential,
   signInWithPopup,
@@ -37,7 +40,16 @@ function createFirestoreInstance() {
 }
 
 export const db = createFirestoreInstance();
-export const auth = getAuth(app);
+export const auth = (() => {
+  if (isCapacitorNative()) {
+    try {
+      return initializeAuth(app, { persistence: indexedDBLocalPersistence });
+    } catch {
+      return getAuth(app);
+    }
+  }
+  return getAuth(app);
+})();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.addScope('email');
 googleProvider.addScope('profile');
@@ -274,7 +286,35 @@ export async function signInWithGoogleSafe(): Promise<{
   errorMessage?: string;
 }> {
   if (isCapacitorNative()) {
-    return { ok: false, needsExternalAuth: true };
+    try {
+      const nativeResult = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
+      const idToken = nativeResult.credential?.idToken || null;
+      if (!idToken) {
+        return {
+          ok: false,
+          errorCode: 'auth/missing-token',
+          errorMessage: 'Google did not return an ID token.',
+        };
+      }
+      const credential = GoogleAuthProvider.credential(idToken);
+      await signInWithCredential(auth, credential);
+      return { ok: true, idToken, accessToken: null };
+    } catch (err) {
+      const rawCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const code = rawCode.toLowerCase().includes('cancel')
+        ? 'auth/popup-closed-by-user'
+        : rawCode.startsWith('auth/')
+          ? rawCode
+          : 'auth/network-request-failed';
+      return {
+        ok: false,
+        errorCode: code,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
   googleProvider.setCustomParameters({ prompt: 'select_account' });
   let lastCode = '';
@@ -372,5 +412,12 @@ export async function signInWithGoogleCredential(
 }
 
 export async function signOutAdmin() {
+  if (isCapacitorNative()) {
+    try {
+      await FirebaseAuthentication.signOut();
+    } catch {
+      // Keep clearing the JavaScript Firebase session even if native cleanup fails.
+    }
+  }
   return signOut(auth);
 }
