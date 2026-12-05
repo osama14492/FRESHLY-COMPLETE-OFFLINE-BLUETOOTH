@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "63852453086",
+    "project_id": "freshly-blu",
+    "storage_bucket": "freshly-blu.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:63852453086:android:79324fcba247940d20364f",
+        "android_client_info": {
+          "package_name": "com.freshly.bluetooth"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "63852453086-930hkltmi683bidju5oke37ifr66oonc.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.freshly.bluetooth",
+            "certificate_hash": "6a342a6453b7a9be95bd894c120dce57b89d97cf"
+          }
+        },
+        {
+          "client_id": "63852453086-i8fpuqsknl30m3lnkkkego1q0igu7kk0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCH4Ccl_rH5OhAZJER-SgQqfNEZ_rpPmMk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "63852453086-i8fpuqsknl30m3lnkkkego1q0igu7kk0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
