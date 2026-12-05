@@ -64,6 +64,26 @@ jobs:
           npx cap sync android
           node --input-type=commonjs -e '
             const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            const appId = "com.freshly.bluetooth";
+            if (/namespace\\s+["\\x27][^"\\x27]+["\\x27]/.test(g)) {
+              g = g.replace(/namespace\\s+["\\x27][^"\\x27]+["\\x27]/, "namespace \"" + appId + "\"");
+            } else {
+              g = g.replace(/android\\s*\\{/, "android {\\n    namespace \"" + appId + "\"");
+            }
+            if (/applicationId\\s+["\\x27][^"\\x27]+["\\x27]/.test(g)) {
+              g = g.replace(/applicationId\\s+["\\x27][^"\\x27]+["\\x27]/, "applicationId \"" + appId + "\"");
+            } else {
+              g = g.replace(/defaultConfig\\s*\\{/, "defaultConfig {\\n        applicationId \"" + appId + "\"");
+            }
+            fs.writeFileSync(p, g);
+            const check = g.match(/applicationId\\s+["\\x27]([^"\\x27]+)["\\x27]/);
+            if (!check || check[1] !== appId) throw new Error("Android applicationId was not set to " + appId);
+            console.log("Verified Android applicationId: " + check[1]);
+          '
+          node --input-type=commonjs -e '
+            const fs = require("fs");
             const path = require("path");
             const pluginsJsonPath = "android/app/src/main/assets/capacitor.plugins.json";
             if (!fs.existsSync(pluginsJsonPath)) {
