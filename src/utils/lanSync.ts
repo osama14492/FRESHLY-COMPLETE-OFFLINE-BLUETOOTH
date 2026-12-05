@@ -64,8 +64,8 @@ export interface LanDatabaseState {
   deletedInventoryIds: string[];
 }
 
-const MODE_KEY = 'freshly_network_mode_v1';
-const LAN_URL_KEY = 'freshly_lan_server_url_v1';
+const MODE_KEY = 'freshly_bluetooth_network_mode_v1';
+const LAN_URL_KEY = 'freshly_bluetooth_lan_server_url_v1';
 
 export function getNetworkMode(): NetworkMode {
   try {
