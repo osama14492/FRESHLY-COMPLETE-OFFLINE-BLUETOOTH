@@ -313,6 +313,11 @@ jobs:
           sed -i -E "s/(versionCode[[:space:]]*=?[[:space:]]*)[0-9]+/\1${VERSION_CODE}/" "$BUILD_GRADLE"
           sed -i -E "s/(versionName[[:space:]]*=?[[:space:]]*)\"[^\"]+\"/\1\"${VER_NAME}.${RUN_NUM}\"/" "$BUILD_GRADLE"
 
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
+            echo "::error::Release signing secrets are missing. Refusing to create a debug-signed APK."
+            exit 1
+          fi
+
           if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
             printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > android/app/freshly-release.keystore
             if [ -n "$KS_ALIAS" ]; then
@@ -349,9 +354,6 @@ jobs:
             '
             echo "USE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
             echo "✅ Release Keystore verified (alias: ${ALIAS_VAL}, versionCode: ${VERSION_CODE})" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "USE_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
-            echo "⚠️ Using DEBUG keystore fallback because FRESHLY_KEYSTORE_BASE64 / FRESHLY_KEYSTORE_PASSWORD secrets are not set." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build Universal Installable APK
@@ -360,19 +362,19 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          if [ "$USE_RELEASE_SIGNING" = "true" ]; then
-            ./gradlew assembleRelease --no-daemon
-            APK_OUT="../FRESHLY-v${RUN_NUM}-release-universal.apk"
-            cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
-          else
-            ./gradlew assembleDebug --no-daemon
-            APK_OUT="../FRESHLY-v${RUN_NUM}-debug-universal.apk"
-            cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
-          fi
+          ./gradlew assembleRelease --no-daemon
+          APK_OUT="../FRESHLY-v${RUN_NUM}-release-universal.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           unzip -t "$APK_OUT" > /dev/null
           ls -lh "$APK_OUT"
           CERT_INFO=$(keytool -printcert -jarfile "$APK_OUT" | grep -E "Owner:|SHA256:" || true)
           echo "$CERT_INFO"
+          ACTUAL_SHA256=$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          EXPECTED_SHA256="93504AA5BAE3E04D1F73411D5085D28DA1A308C6E3CAABC17E8AEAB076FE1175"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::APK signing certificate does not match the existing FRESHLY v1.0.17 certificate. APK will not be published."
+            exit 1
+          fi
           echo "### APK Signing Info (v${RUN_NUM})" >> "$GITHUB_STEP_SUMMARY"
           echo "- Debug Keystore Cache Hit: \`${{ steps.debug_cache.outputs.cache-hit }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Release Signing Active: \`${USE_RELEASE_SIGNING}\`" >> "$GITHUB_STEP_SUMMARY"
