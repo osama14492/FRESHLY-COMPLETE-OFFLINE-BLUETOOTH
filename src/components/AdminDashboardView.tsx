@@ -4734,7 +4734,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     <button
                       key={themeKey}
                       type="button"
-                      onClick={() => setSettingsDraft({ ...settingsDraft, appTheme: themeKey })}
+                      onClick={async () => {
+                        const nextThemeSettings = { ...settingsDraft, appTheme: themeKey };
+                        setSettingsDraft(nextThemeSettings);
+                        setSavingSettings(true);
+                        try {
+                          await onSaveSettings(nextThemeSettings);
+                          setSettingsSavedMsg(true);
+                          setTimeout(() => setSettingsSavedMsg(false), 3000);
+                        } finally {
+                          setSavingSettings(false);
+                        }
+                      }}
                       className={`p-3.5 rounded-2xl border-2 text-start transition-all cursor-pointer flex flex-col gap-2.5 ${
                         isSelected
                           ? 'border-[#0284C7] bg-white ring-2 ring-[#0284C7]/25 shadow-sm'
