@@ -4729,7 +4729,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {(Object.keys(APP_THEMES) as AppThemeId[]).map((themeKey) => {
                   const theme = APP_THEMES[themeKey];
-                  const isSelected = (settingsDraft.appTheme || 'coastal_gold') === themeKey;
+                  const isSelected = (settingsDraft.appTheme || 'emerald_marina') === themeKey;
                   return (
                     <button
                       key={themeKey}
