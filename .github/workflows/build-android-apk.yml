@@ -62,7 +62,7 @@ jobs:
           node -e "import('sharp').catch(()=>import('./node_modules/@capacitor/assets/node_modules/sharp/lib/index.js')).then(({default:s})=>s({create:{width:1024,height:1024,channels:4,background:'#042433'}}).png().toFile('assets/icon-background.png'))"
           npx capacitor-assets generate --android --iconBackgroundColor '#042433' --splashBackgroundColor '#06283D'
           npx cap sync android
-          node --input-type=commonjs -e '
+          node <<'NODE'
             const fs = require("fs");
             const p = "android/app/build.gradle";
             let g = fs.readFileSync(p, "utf8");
@@ -88,8 +88,8 @@ jobs:
               throw new Error("Android applicationId was not set to " + appId);
             }
             console.log("Verified Android applicationId: " + check[1]);
-          '
-          node --input-type=commonjs -e '
+          NODE
+          node <<'NODE'
             const fs = require("fs");
             const path = require("path");
             const pluginsJsonPath = "android/app/src/main/assets/capacitor.plugins.json";
@@ -292,7 +292,7 @@ jobs:
               fs.mkdirSync(v35Dir, { recursive: true });
               fs.writeFileSync(v35Dir + "/styles.xml", patched, "utf8");
             }
-          '
+          NODE
 
       - name: Configure Signing Keystore and Monotonic versionCode
         env:
